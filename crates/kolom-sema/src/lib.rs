@@ -1547,17 +1547,27 @@ impl Ck {
                     );
                     return Some(Ty::Err);
                 }
-                // A bare reference to a declared `ফাংশন`'s name (not
-                // immediately called — a direct call `বর্গ(৫)` parses as
-                // `ExprKind::Postfix`, never reaching this arm) is a
-                // first-class function value.
-                if let Some(sig) = self.funcs.get(&id.name) {
-                    return Some(Ty::Func(sig.params.clone(), Box::new(sig.ret.clone())));
-                }
+                // A local binding always shadows a same-named top-level
+                // `ফাংশন`: indirect calls already follow that rule (see the
+                // `ExprKind::Postfix` arm below), and bare references have to
+                // agree. Otherwise `ধরি শুরু = ৩` inside a scan function that
+                // also declares `ফাংশন শুরু(...)` typed as the *function*, so
+                // passing `শুরু` to `লেখা.স্লাইস` was rejected as a
+                // four-parameter function — a real bug the M4 self-hosted
+                // dumper hit (`selfhost/compiler/লেক্সার.ক`'s `শুরু` local).
                 let info = match self.lookup(&id.name) {
                     None => None,
                     Some(b) => Some((b.ty.clone(), b.moved, b.moved_by.clone())),
                 };
+                // With no local of that name, a bare reference to a declared
+                // `ফাংশন`'s name (not immediately called — a direct call
+                // `বর্গ(৫)` parses as `ExprKind::Postfix`, never reaching this
+                // arm) is a first-class function value.
+                if info.is_none() {
+                    if let Some(sig) = self.funcs.get(&id.name) {
+                        return Some(Ty::Func(sig.params.clone(), Box::new(sig.ret.clone())));
+                    }
+                }
                 match info {
                     None => {
                         self.err(id.pos, format!("অঘোষিত ভ্যারিয়েবল '{}'", id.name));

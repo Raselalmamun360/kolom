@@ -287,8 +287,10 @@ checklist `selfhost/compiler/M3_CORPUS.md`-এ রাখা আছে।
 **বর্তমান অবস্থা:** stable format `docs/m4-ast-dump.md`-এ স্থির, Rust-এর
 `kolom ast --stable` dumper ও deterministic unit tests সম্পন্ন, এবং
 `selfhost/compiler/main_এস্ট.ক` ও `scripts/diff-ast-selfhost.sh` যোগ হয়েছে।
-Self-hosted বনাম Rust byte-for-byte execution যাচাই এখনো বাকি; সেটি না হওয়া
-পর্যন্ত M4 parity দাবি করা যাবে না।
+Self-hosted বনাম Rust byte-for-byte execution যাচাই সম্পন্ন — সব ৭০ fixture-এ
+lex (`scripts/diff-dump-selfhost.sh`) ও AST (`scripts/diff-ast-selfhost.sh`)
+দুই স্তরেই ০ মিসম্যাচ, পার্স/লেক্স-এরর রেকর্ডসহ। **ট্যাগ (`m4-frontend-parity`)।**
+এই বিন্দু থেকে কলম-ফ্রন্টএন্ড Rust-ফ্রন্টএন্ডের সমকক্ষ।
 
 **সমাপ্তির শর্ত:** lex ও ast দুই স্তরেই ০ মিসম্যাচ। **ট্যাগ (`m4-frontend-parity`)।** এই বিন্দু থেকে কলম-ফ্রন্টএন্ড Rust-ফ্রন্টএন্ডের সমকক্ষ।
 
