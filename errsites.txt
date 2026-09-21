@@ -1,0 +1,143 @@
+509:    fn err(&mut self, pos: Pos, msg: impl Into<String>) {
+548:                self.err(
+561:                self.err(
+647:                            self.err(
+661:                    self.err(
+690:                        self.err(
+702:                        self.err(
+741:                    self.err(
+769:                self.err(
+790:                self.err(
+813:                    self.err(
+820:                        self.err(
+828:                        self.err(vpos, format!("'{}'-এ দুটি ভ্যারিয়েন্টের একই নাম", e.name.name));
+833:                self.err(
+848:                self.err(
+861:                self.err(
+872:                    self.err(
+922:                self.err(
+944:            None => self.err(
+953:            self.err(
+964:            self.err(args[0].pos, format!("'টিক'-এর প্রথম আর্গুমেন্ট 'সংখ্যা' হতে হবে, পেয়েছে '{}'", mt));
+969:                Some((params, _)) => self.err(
+977:                None => self.err(args[1].pos, format!("অজানা হ্যান্ডলার ফাংশন '{}'", h.name)),
+980:            self.err(args[1].pos, "'টিক'-এর দ্বিতীয় আর্গুমেন্ট হ্যান্ডলার ফাংশনের নাম".to_string());
+987:            Stmt::Widget(w) => self.err(
+1051:                self.err(f.name.pos, format!("প্যারামিটার '{}' দুবার ঘোষিত", name));
+1119:            self.err(name.pos, format!("'{}' এই স্কোপে আগেই ঘোষিত", name.name));
+1163:                            self.err(
+1175:                            self.err(
+1197:                    self.err(
+1214:                    self.err(
+1239:                    self.err(
+1253:                    self.err(
+1270:                        self.err(
+1304:                            self.err(
+1315:                            self.err(
+1337:                            self.err(w.pos, "'ইনপুট' কোনো আর্গুমেন্ট নেয় না".to_string());
+1342:                            self.err(
+1352:                                self.err(
+1361:                            self.err(
+1371:                                self.err(
+1380:                                        Some((params, _)) => self.err(
+1388:                                        None => self.err(
+1394:                                    self.err(w.args[1].pos, "'বাটন'-এর দ্বিতীয় আর্গুমেন্ট হ্যান্ডলার ফাংশনের নাম".to_string());
+1401:                            self.err(
+1412:                                    self.err(
+1426:                            self.err(
+1436:                                self.err(
+1502:                                    self.err(
+1534:                    self.err(
+1541:                    self.err(
+1573:                        self.err(id.pos, format!("অঘোষিত ভ্যারিয়েবল '{}'", id.name));
+1578:                            self.err(
+1603:                                        self.err(
+1622:                            self.err(
+1632:                    self.err(module.pos, msg);
+1637:                        self.err(
+1645:                        self.err(
+1661:                        self.err(base.pos, format!("অঘোষিত ভ্যারিয়েবল '{}'", base.name));
+1669:                                self.err(
+1678:                            self.err(field.pos, format!("'{}' তথ্যে ফিল্ড '{}' নেই", sname, field.name));
+1682:                    self.err(base.pos, format!("'{}' তথ্য নয়", base.name));
+1695:                            self.err(e.pos, "ইউনারি '-'-এর অপারেন্ড সংখ্যা হতে হবে");
+1705:                            self.err(e.pos, "'না'-এর অপারেন্ড 'বুলিয়ান' হতে হবে");
+1746:                                self.err(module.pos, msg);
+1784:                                    self.err(
+1793:                                    self.err(
+1823:                                            self.err(
+1839:                                self.err(
+1883:                                            self.err(*cpos, "এটি কলযোগ্য ফাংশন নয়");
+1920:                                                    self.err(
+1936:                                    self.err(
+1956:                                self.err(
+1967:                                    self.err(
+1993:                self.err(
+2015:            self.err(m.pos, "'মিলাও'-এ অন্তত একটি শাখা থাকতে হবে".to_string());
+2031:                self.err(arm_pos, "'_'-এর পরের এই শাখা কখনো পৌঁছাবে না — '_' ইতিমধ্যে বাকি সব ধরেছে".to_string());
+2039:                        self.err(
+2047:                                self.err(
+2066:                                self.err(
+2080:                        self.err(
+2107:                self.err(
+2166:                ck.err(
+2183:                    self.err(pos, "লজিক্যাল অপারেটরের অপারেন্ড 'বুলিয়ান' হতে হবে");
+2191:                    self.err(pos, format!("তুলনা সম্ভব নয় — '{}' বনাম '{}'", lt, rt));
+2208:                    self.err(
+2229:                        self.err(
+2239:                    self.err(
+2254:                self.err(
+2268:                    self.err(
+2293:                self.err(
+2307:                    self.err(
+2327:                    self.err(pos, "'ম্যাপ_তৈরি' কোনো আর্গুমেন্ট নেয় না".to_string());
+2333:                    self.err(pos, "'চাবি_গুলো' ১টি আর্গুমেন্ট নেয়".to_string());
+2339:                    other => self.err(
+2348:                    self.err(pos, "'আছে_কি' ২টি আর্গুমেন্ট নেয়".to_string());
+2354:                    self.err(args[0].pos, format!("'আছে_কি' ম্যাপ নেয়, '{}' নয়", m));
+2375:                    self.err(pos, "'পড়ো_লাইন' কোনো আর্গুমেন্ট নেয় না".to_string());
+2384:                    self.err(
+2394:                        self.err(
+2404:                    self.err(
+2417:                    self.err(
+2428:                        self.err(pos, format!("'সাজাও' 'সংখ্যা[]'/'দশমিক[]'/'লেখা[]' নেয়, '{}' নয়", other));
+2444:                    self.err(
+2455:                            self.err(
+2463:                        self.err(args[0].pos, format!("'যোগ_করো' একটা অ্যারে নেয়, '{}' নয়", other));
+2470:                    self.err(
+2482:                    self.err(
+2493:                        self.err(pos, format!("'মান' 'শেয়ার' মান নেয়, '{}' নয়", other));
+2500:                    self.err(
+2517:                        self.err(args[0].pos, format!("'বসাও'-এর প্রথম আর্গুমেন্ট 'শেয়ার' হতে হবে, '{}' নয়", other));
+2523:                    self.err(
+2532:                    self.err(
+2540:                    self.err(pos, "'লেখায়'-এর আগে 'মান(x)' দিয়ে ভেতরের মান নিন".to_string());
+2549:                    self.err(
+2557:                    self.err(pos, format!("'{}' 'লেখা' নেয়, '{}' নয়", name, t));
+2568:                    self.err(
+2577:                    self.err(pos, format!("'{}' '{}' নেয়, '{}' নয়", name, want, t));
+2597:                self.err(pos, format!("অজানা ফাংশন '{}'", name));
+2617:            self.err(
+2634:                self.err(
+2670:            self.err(
+2695:        self.err(
+2718:            self.err(
+2736:                self.err(
+2763:                self.err(pos, format!("প্যাকেজ '{}'-এ '{}' নেই", module, item));
+2767:            self.err(pos, msg);
+2786:                self.err(
+2796:                self.err(pos, format!("মডিউল '{}'-এ '{}' নেই", module, item));
+2801:            self.err(
+2819:                self.err(
+2841:                    self.err(target.base.pos, format!("অঘোষিত ভ্যারিয়েবল '{}'", target.base.name));
+2850:                                self.err(
+2860:                            self.err(field.pos, format!("'{}' তথ্যে ফিল্ড '{}' নেই", sname, field.name));
+2865:                self.err(target.base.pos, format!("'{}' তথ্য নয়", target.base.name));
+2875:                    self.err(target.base.pos, format!("অঘোষিত ভ্যারিয়েবল '{}'", name));
+2880:                self.err(
+2887:                self.err(
+2909:                        self.err(
+2917:                            self.err(
+2937:                    self.err(
+2947:                        self.err(
+2956:                self.err(

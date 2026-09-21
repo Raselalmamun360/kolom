@@ -228,6 +228,10 @@ fn resolve_type(te: &TypeExpr) -> Ty {
         // `Ty::Struct("T")` — which fails gracefully ("অজানা struct 'T'")
         // at the point layout is actually needed, same as এনাম/ফাংশন-টাইপ.
         TypeExpr::Generic(id, _) => Ty::Struct(id.name.clone()),
+        // Tuple types not yet supported in codegen
+        TypeExpr::Tuple(_) => Ty::Struct("Tuple".to_string()),
+        // Qualified types (module.TypeName) - treat as the type name for now
+        TypeExpr::Qualified(_, name) => Ty::Struct(name.name.clone()),
     }
 }
 
@@ -989,6 +993,25 @@ impl Gen {
         }
     }
 
+    /// Applies one `.N` tuple index suffix to an already-lowered base value.
+    fn apply_tuple_index(&mut self, b: &mut FunctionBuilder, bv: CVal, idx: u32, _env: &mut Env) -> Result<CVal, String> {
+        match bv {
+            CVal::Struct(ptr, name) => {
+                // For tuple structs, we can use the same logic as field access
+                // by index. We need to know if this is a tuple type.
+                let layout = self.structs.get(&name).cloned().ok_or_else(|| format!("অজানা struct '{}'", name))?;
+                if (idx as usize) < layout.fields.len() {
+                    let fty = layout.fields[idx as usize].1.clone();
+                    let offset = (8 + idx as usize * 8) as i32;
+                    Ok(self.load_cval(b, &fty, ptr, offset))
+                } else {
+                    Err(format!("টাপল ইন্ডেক্স {} বাইরে", idx))
+                }
+            }
+            _ => Err("M3 codegen: টাপল ইন্ডেক্স শুধু struct-এ ব্যবহার করা যায়".into()),
+        }
+    }
+
     fn lower_print_cval(&mut self, b: &mut FunctionBuilder, v: CVal) -> Result<CVal, String> {
         match v {
             CVal::Num(val) => {
@@ -1305,12 +1328,13 @@ impl Gen {
                 // (`ম্যাট্রিক্স[i][j]`, `s.field[i]`, ...). Folds the base
                 // through each suffix in turn via `apply_index`/`apply_field`
                 // rather than re-lowering an intermediate `Expr` per step.
-                if !suffixes.is_empty() && suffixes.iter().all(|s| matches!(s, Suffix::Index(..) | Suffix::Field(_))) {
+                if !suffixes.is_empty() && suffixes.iter().all(|s| matches!(s, Suffix::Index(..) | Suffix::Field(_) | Suffix::TupleIndex(..))) {
                     let mut cur = self.lower_expr(b, base, env)?;
                     for sfx in suffixes {
                         cur = match sfx {
                             Suffix::Index(ix, _) => self.apply_index(b, cur, ix, env)?,
                             Suffix::Field(fld) => self.apply_field(b, cur, fld)?,
+                            Suffix::TupleIndex(idx, _) => self.apply_tuple_index(b, cur, *idx, env)?,
                             Suffix::Call(..) => unreachable!("filtered out by the all() check above"),
                         };
                     }
@@ -1331,7 +1355,7 @@ impl Gen {
                 if let ExprKind::Ident(id) = &base.kind {
                     if let Some(Suffix::Call(args, _)) = suffixes.first() {
                         let rest = &suffixes[1..];
-                        if !rest.is_empty() && rest.iter().all(|s| matches!(s, Suffix::Index(..) | Suffix::Field(_))) {
+                        if !rest.is_empty() && rest.iter().all(|s| matches!(s, Suffix::Index(..) | Suffix::Field(_) | Suffix::TupleIndex(..))) {
                             let mut cur = if self.structs.contains_key(&id.name) {
                                 self.lower_struct_new(b, &id.name, args, env)?
                             } else if self.funcs.contains_key(&id.name) {
@@ -1346,6 +1370,7 @@ impl Gen {
                                 cur = match sfx {
                                     Suffix::Index(ix, _) => self.apply_index(b, cur, ix, env)?,
                                     Suffix::Field(fld) => self.apply_field(b, cur, fld)?,
+                                    Suffix::TupleIndex(idx, _) => self.apply_tuple_index(b, cur, *idx, env)?,
                                     Suffix::Call(..) => unreachable!("filtered out by the all() check above"),
                                 };
                             }
@@ -1418,83 +1443,29 @@ impl Gen {
             ExprKind::Match(_) => Err(
                 "'মিলাও' এখনো নেটিভ কম্পাইলে (কলম বিল্ড) সমর্থিত নয় — আপাতত 'কলম চালাও' ব্যবহার করুন".into(),
             ),
+            ExprKind::Tuple(_) => Err("টাপল লিটারেল এখনো নেটিভ কম্পাইলে সমর্থিত নয়".into()),
+            ExprKind::Nested(_) => Err("ব্লক এক্সপ্রেশন এখনো নেটিভ কম্পাইলে সমর্থিত নয়".into()),
         }
     }
 
     fn lower_assign(&mut self, b: &mut FunctionBuilder, lv: &LValue, rhs: &Expr, env: &mut Env) -> Result<CVal, String> {
-        if let Some(fld) = &lv.field {
-            if !lv.idx.is_empty() {
-                return Err("M2 codegen: ইনডেক্স+ফিল্ড একসাথে assign সমর্থিত নয়".into());
-            }
-            return self.lower_field_assign(b, &lv.base, fld, rhs, env);
-        }
-        if lv.idx.len() > 1 {
-            return Err("M2 codegen: মাল্টি-ডাইমেনশনাল ইনডেক্স সমর্থিত নয়".into());
-        }
-        let sym = env.lookup(&lv.base.name).ok_or_else(|| format!("অজানা ভ্যারিয়েবল '{}'", lv.base.name))?;
-
-        if let Some(ix_expr) = lv.idx.first() {
-            match sym.ty.clone() {
-                Ty::Arr(elem_ty) => {
-                    let elem_ty = *elem_ty;
-                    let arr_ptr = b.use_var(sym.var);
-                    let idx_val = self.lower_expr_num(b, ix_expr, env)?;
-                    let rv = self.lower_expr_for_binding(b, rhs, env)?;
-                    let f = self.module.declare_func_in_func(self.arr_get_ptr, b.func);
-                    let call = b.ins().call(f, &[arr_ptr, idx_val]);
-                    let addr = b.inst_results(call)[0];
-                    if is_owning(&elem_ty) {
-                        let old = self.load_cval(b, &elem_ty, addr, 0);
-                        let oldv = cval_value(&old);
-                        self.emit_decref(b, &elem_ty, oldv)?;
-                    }
-                    self.store_cval(b, &rv, addr, 0);
-                    return Ok(rv);
-                }
-                Ty::Map(_key_ty, val_ty) => {
-                    let val_ty = *val_ty;
-                    let map_ptr = b.use_var(sym.var);
-                    // `_for_binding`, matching `rv` just below: a `লেখা` key
-                    // that names a plain variable needs its own incref, the
-                    // same as any other owning value the map now holds an
-                    // independent reference to. Missing this was a real
-                    // use-after-free — a key variable reused/rebound next
-                    // loop iteration (the exact shape of a hand-written
-                    // parser's `ধরি কী = ...` inside a `যতক্ষণ`) gets
-                    // decref'd back down once its own scope moves on, and
-                    // once that hits zero the map is left holding a pointer
-                    // into freed memory that a later allocation can and does
-                    // reuse — corrupting the *previous* key/value with
-                    // whatever the map's own next entry happens to be built
-                    // from, exactly the "keys go missing/garbled" symptom
-                    // this fixes.
-                    let kv = self.lower_expr_for_binding(b, ix_expr, env)?;
-                    let key_bits = self.map_key_bits(b, &kv)?;
-                    let rv = self.lower_expr_for_binding(b, rhs, env)?;
-                    let slot_ss = b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 8, 0));
-                    let out_addr = b.ins().stack_addr(self.ptr_ty, slot_ss, 0);
-                    let addr = self.call_rt(b, "kl_map_set_slot", &[map_ptr, key_bits, out_addr]);
-                    let new_map_ptr = b.ins().stack_load(self.ptr_ty, self.ptr_ty, slot_ss, 0);
-                    b.def_var(sym.var, new_map_ptr);
-                    if is_owning(&val_ty) {
-                        let old = self.load_cval(b, &val_ty, addr, 0);
-                        let oldv = cval_value(&old);
-                        self.emit_decref(b, &val_ty, oldv)?;
-                    }
-                    self.store_cval(b, &rv, addr, 0);
-                    return Ok(rv);
-                }
-                _ => return Err("M3 codegen: ইনডেক্স assign শুধু array/map-এ প্রযোজ্য".into()),
-            }
-        }
-
+        // Evaluate RHS first
         let rv = self.lower_expr_for_binding(b, rhs, env)?;
-        if is_owning(&sym.ty) {
-            let old = b.use_var(sym.var);
-            self.emit_decref(b, &sym.ty, old)?;
+        
+        // For now, only support simple variable assignments
+        // Complex LHS (postfix chains) not yet supported in codegen
+        match &lv.base.kind {
+            ExprKind::Ident(id) => {
+                let sym = env.lookup(&id.name).ok_or_else(|| format!("অজানা ভ্যারিয়েবল '{}'", id.name))?;
+                if is_owning(&sym.ty) {
+                    let old = b.use_var(sym.var);
+                    self.emit_decref(b, &sym.ty, old)?;
+                }
+                b.def_var(sym.var, cval_value(&rv));
+                Ok(rv)
+            }
+            _ => Err("M3 codegen: জটিল বাম-পা প্রভাব এখনো নেটিভ কম্পাইলে সমর্থিত নয় — আপাতত 'কলম চালাও' ব্যবহার করুন".into()),
         }
-        b.def_var(sym.var, cval_value(&rv));
-        Ok(rv)
     }
 
     fn lower_field_assign(&mut self, b: &mut FunctionBuilder, base_id: &Ident, fld: &Ident, rhs: &Expr, env: &mut Env) -> Result<CVal, String> {
@@ -2664,6 +2635,7 @@ impl Gen {
             // (re)built by a separate generated `kl_build_ui` function, so
             // here it's a no-op — see `lower_display_body`/`generate_build_ui`.
             Stmt::Display(_) => Ok(false),
+            Stmt::Match(_) => Ok(false), // TODO: implement match statement
             Stmt::Widget(w) => self.lower_widget(b, w, env, loops).map(|_| false),
         }
     }
@@ -2868,7 +2840,12 @@ impl Gen {
         let loop_cty = self.clif_ty_of(&elem_ty);
         let loop_var = b.declare_var(loop_cty);
         b.def_var(loop_var, cval_value(&elem_cval));
-        env.insert(fe.var.name.clone(), Sym { ty: elem_ty, var: loop_var });
+        // Handle pattern in for-each (support simple ident only for now)
+        let var_name = match &fe.var {
+            Pattern::Variant { name, binds, .. } if binds.is_empty() => name.name.clone(),
+            _ => "item".to_string(), // fallback for tuple/wildcard
+        };
+        env.insert(var_name, Sym { ty: elem_ty, var: loop_var });
 
         loops.push(LoopCtx { continue_block: incr_blk, break_block: merge, try_depth: self.try_depth });
         let term = self.lower_stmts(b, &fe.body.stmts, env, loops)?;

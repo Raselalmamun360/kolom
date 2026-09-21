@@ -15,6 +15,7 @@ pub struct Ident {
 #[derive(Debug, Clone)]
 pub enum TypeExpr {
     Named(Ident),
+    Qualified(Ident, Ident), // module.name
     Array(Box<TypeExpr>),
     Shared(Box<TypeExpr>),
     Map(Box<TypeExpr>, Box<TypeExpr>),
@@ -23,6 +24,8 @@ pub enum TypeExpr {
     /// `Name<Arg, ...>` — a generic `তথ্য`/`এনাম` instantiated with concrete
     /// type arguments, e.g. `বাক্স<সংখ্যা>`.
     Generic(Ident, Vec<TypeExpr>),
+    /// `(টাইপ, টাইপ, ...)` — a tuple type.
+    Tuple(Vec<TypeExpr>),
 }
 
 #[derive(Debug, Clone)]
@@ -97,7 +100,7 @@ pub struct WhileStmt {
 #[derive(Debug, Clone)]
 pub struct ForEachStmt {
     pub pos: Pos,
-    pub var: Ident,
+    pub var: Pattern, // Support tuple destructuring: ((a, b) : iter)
     pub iter: Expr,
     pub body: Block,
 }
@@ -132,6 +135,7 @@ pub enum Stmt {
     TryCatch(TryCatchStmt),
     Widget(WidgetNode),
     Display(Block),
+    Match(MatchStmt),
 }
 
 #[derive(Debug, Clone)]
@@ -173,13 +177,12 @@ pub enum Suffix {
     Call(Vec<Expr>, Pos),
     Index(Box<Expr>, Pos),
     Field(Ident),
+    TupleIndex(u32, Pos), // For .০, .১ etc. tuple field access
 }
 
 #[derive(Debug, Clone)]
 pub struct LValue {
-    pub base: Ident,
-    pub idx: Vec<Expr>,
-    pub field: Option<Ident>,
+    pub base: Box<Expr>, // Support arbitrary expressions as LHS (e.g., a.b[c].d)
 }
 
 #[derive(Debug, Clone)]
@@ -193,9 +196,11 @@ pub enum ExprKind {
     Unary(UnaryOp, Box<Expr>),
     Postfix(Box<Expr>, Vec<Suffix>),
     Binary(BinOp, Box<Expr>, Box<Expr>),
-    Assign(LValue, Box<Expr>),
+    Assign(Box<LValue>, Box<Expr>),
     FieldAssign(Ident, Ident, Box<Expr>),
     Match(MatchExpr),
+    Tuple(Vec<Expr>),
+    Nested(Block),
 }
 
 /// A `মিলাও` arm's pattern. `Variant` binds the scrutinee's payload (if any)
@@ -209,6 +214,14 @@ pub enum Pattern {
         pos: Pos,
     },
     Wildcard(Pos),
+    Tuple(Vec<Pattern>, Pos),
+    Qualified {
+        module: Ident,
+        variant: Ident,
+        binds: Vec<Ident>,
+        pos: Pos,
+    },
+    Literal(Lit, Pos), // String/number literal pattern
 }
 
 #[derive(Debug, Clone)]
@@ -222,6 +235,21 @@ pub struct MatchExpr {
     pub pos: Pos,
     pub scrutinee: Box<Expr>,
     pub arms: Vec<MatchArm>,
+}
+
+/// Match statement — like MatchExpr but arms contain statements instead of expressions.
+/// Used for `মিলাও` as a control-flow statement (not an expression).
+#[derive(Debug, Clone)]
+pub struct MatchStmt {
+    pub pos: Pos,
+    pub scrutinee: Box<Expr>,
+    pub arms: Vec<MatchArmStmt>,
+}
+
+#[derive(Debug, Clone)]
+pub struct MatchArmStmt {
+    pub pattern: Pattern,
+    pub body: Block,
 }
 
 #[derive(Debug, Clone)]

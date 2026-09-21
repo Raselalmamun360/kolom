@@ -1,0 +1,247 @@
+pub enum Ty {
+    Num,
+    Dec,
+    Txt,
+    Bool,
+    Ch,
+    Null,
+    Arr(Box<Ty>),
+    Shared(Box<Ty>),
+    Map(Box<Ty>, Box<Ty>),
+    Struct(String),
+    Enum(String),
+    /// A function value's type — `(param types...) -> return type`. Held by
+    /// a variable/param/field typed with the `(টাইপ, ...) -> টাইপ` syntax,
+    /// or synthesized for a bare reference to a declared `ফাংশন`'s name.
+    Func(Vec<Ty>, Box<Ty>),
+    Unknown,
+    Err,
+}
+
+impl std::fmt::Display for Ty {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Ty::Num => write!(f, "সংখ্যা"),
+            Ty::Dec => write!(f, "দশমিক"),
+            Ty::Txt => write!(f, "লেখা"),
+            Ty::Bool => write!(f, "বুলিয়ান"),
+            Ty::Ch => write!(f, "অক্ষর"),
+            Ty::Null => write!(f, "ফাঁকা"),
+            Ty::Arr(t) => write!(f, "{}[]", t),
+            Ty::Shared(t) => write!(f, "শেয়ার {}", t),
+            Ty::Map(k, v) => write!(f, "ম্যাম[{}, {}]", k, v),
+            Ty::Struct(name) => write!(f, "{}", name),
+            Ty::Enum(name) => write!(f, "{}", name),
+            Ty::Func(params, ret) => {
+                write!(f, "(")?;
+                for (i, p) in params.iter().enumerate() {
+                    if i > 0 {
+                        write!(f, ", ")?;
+                    }
+                    write!(f, "{}", p)?;
+                }
+                write!(f, ") -> {}", ret)
+            }
+            Ty::Unknown => write!(f, "অজানা"),
+            Ty::Err => write!(f, "ত্রুটি"),
+        }
+    }
+}
+
+fn is_move_ty(t: &Ty) -> bool {
+    matches!(t, Ty::Txt | Ty::Arr(_) | Ty::Map(_, _))
+}
+
+fn poisoned(t: &Ty) -> bool {
+    matches!(t, Ty::Err | Ty::Unknown)
+}
+
+/// `Ty::Unknown`/`Ty::Err` unify with anything, *including nested inside a
+/// compound type* — `Arr(Unknown)` unifies with `Arr(সংখ্যা)`, not just bare
+/// `Unknown` with anything. This is what makes generics work: a generic
+/// তথ্য/ফাংশন's own type parameters resolve to `Ty::Unknown` wherever they
+/// appear (see `resolve_type`), so e.g. `T[]` becomes `Arr(Unknown)` — a
+/// call site's real argument type (`সংখ্যা[]`, `Arr(Num)`) needs to unify
+/// with that structurally, not just at the top level. A strictly-conservative
+/// superset of the old `a == b || poisoned(a) || poisoned(b)`: every pair
+/// that unified before still does (via the `_ => a == b` fallthrough), this
+/// only adds new unifying pairs, so no previously-accepted program is
+/// rejected by this change.
+fn unify(a: &Ty, b: &Ty) -> bool {
+    if poisoned(a) || poisoned(b) {
+        return true;
+    }
+    match (a, b) {
+        (Ty::Arr(x), Ty::Arr(y)) => unify(x, y),
+        (Ty::Shared(x), Ty::Shared(y)) => unify(x, y),
+        (Ty::Map(k1, v1), Ty::Map(k2, v2)) => unify(k1, k2) && unify(v1, v2),
+        (Ty::Func(p1, r1), Ty::Func(p2, r2)) => {
+            p1.len() == p2.len() && p1.iter().zip(p2).all(|(x, y)| unify(x, y)) && unify(r1, r2)
+        }
+        _ => a == b,
+    }
+}
+
+#[derive(Debug, Clone)]
+struct Binding {
+    ty: Ty,
+    is_const: bool,
+    moved: bool,
+    moved_by: String,
+}
+
+#[derive(Debug, Clone)]
+struct FnSig {
+    params: Vec<Ty>,
+    ret: Ty,
+}
+
+#[derive(Debug, Default)]
+pub struct Types {
+    pub expr: HashMap<usize, Ty>,
+    pub decl: HashMap<usize, Ty>,
+    pub funcs: HashMap<String, (Vec<Ty>, Ty)>,
+}
+
+impl Types {
+    pub fn expr_of(&self, e: &Expr) -> Ty {
+        self.expr
+            .get(&(e as *const Expr as usize))
+            .cloned()
+            .unwrap_or(Ty::Unknown)
+    }
+
+    pub fn decl_of(&self, id: &Ident) -> Ty {
+        self.decl
+            .get(&(id as *const Ident as usize))
+            .cloned()
+            .unwrap_or(Ty::Unknown)
+    }
+}
+
+struct Ck {
+    diags: Vec<Diagnostic>,
+    funcs: HashMap<String, FnSig>,
+    scopes: Vec<HashMap<String, Binding>>,
+    cur_ret: Option<Ty>,
+    types: Types,
+    imports: std::collections::HashSet<String>,
+    structs: HashMap<String, Vec<(String, Ty)>>,
+    /// Names of all declared `তথ্য` types, collected before any field type
+    /// is resolved so a struct may reference one declared later in the file.
+    struct_names: std::collections::HashSet<String>,
+    /// এনাম name -> ordered (variant_name, positional payload types).
+    enums: HashMap<String, Vec<(String, Vec<Ty>)>>,
+    /// Names of all declared `এনাম` types, collected before any variant
+    /// payload type is resolved — same forward-reference trick as
+    /// `struct_names`.
+    enum_names: std::collections::HashSet<String>,
+    /// Variant name -> owning এনাম name. Kolom has a flat, unqualified
+    /// namespace for constructor calls (`বৃত্ত(...)`, not
+    /// `আকৃতি::বৃত্ত(...)`), so a variant name must be unique across every
+    /// এনাম in the program — this map is also what makes that lookup O(1).
+    variant_to_enum: HashMap<String, String>,
+    /// তথ্য/এনাম name -> its declared `<T, ...>` arity, for checking
+    /// `Name<Arg, ...>` type-position instantiations. Only generic
+    /// (non-empty type-param list) types are present.
+    struct_type_params: HashMap<String, usize>,
+    enum_type_params: HashMap<String, usize>,
+    /// While resolving a generic তথ্য/এনাম/ফাংশন's *own* declaration (fields,
+    /// variant payloads, params/return), the names of its `<T, ...>` type
+    /// parameters — `resolve_type` erases any of these to `Ty::Unknown`.
+    /// Empty outside such a declaration.
+    type_params_in_scope: std::collections::HashSet<String>,
+    /// Names registered from an `এক্সটার্ন` block — otherwise indistinguishable
+    /// from an ordinary ফাংশন in `self.funcs` (same signature checking), this
+    /// is only consulted for diagnostics that need to say *which* kind a
+    /// name is.
+    extern_funcs: std::collections::HashSet<String>,
+    /// Imports that name one of the user's own `.ক` files rather than a
+    /// standard-library module. Their contents are merged into this program
+    /// before analysis, so the module name itself is never a value — which
+    /// makes `helper.foo()` an error, and this set is what lets that error
+    /// say so instead of claiming the import is missing.
+    user_imports: std::collections::HashSet<String>,
+}
+
+pub fn analyze(prog: &Program) -> Vec<Diagnostic> {
+    analyze_typed(prog).0
+}
+
+pub fn analyze_typed(prog: &Program) -> (Vec<Diagnostic>, Types) {
+    let mut ck = Ck {
+        diags: Vec::new(),
+        funcs: HashMap::new(),
+        scopes: vec![HashMap::new()],
+        cur_ret: None,
+        types: Types::default(),
+        imports: std::collections::HashSet::new(),
+        structs: HashMap::new(),
+        struct_names: std::collections::HashSet::new(),
+        enums: HashMap::new(),
+        enum_names: std::collections::HashSet::new(),
+        variant_to_enum: HashMap::new(),
+        struct_type_params: HashMap::new(),
+        enum_type_params: HashMap::new(),
+        type_params_in_scope: std::collections::HashSet::new(),
+        extern_funcs: std::collections::HashSet::new(),
+        user_imports: std::collections::HashSet::new(),
+    };
+    ck.check_program(prog);
+    let types = std::mem::take(&mut ck.types);
+    (ck.diags, types)
+}
+
+impl Ck {
+    fn err(&mut self, pos: Pos, msg: impl Into<String>) {
+        self.diags.push(Diagnostic {
+            line: pos.line,
+            col: pos.col,
+            message: msg.into(),
+        });
+    }
+
+    fn lookup(&self, name: &str) -> Option<&Binding> {
+        for s in self.scopes.iter().rev() {
+            if let Some(b) = s.get(name) {
+                return Some(b);
+            }
+        }
+        None
+    }
+
+    fn lookup_mut(&mut self, name: &str) -> Option<&mut Binding> {
+        for s in self.scopes.iter_mut().rev() {
+            if s.contains_key(name) {
+                return s.get_mut(name);
+            }
+        }
+        None
+    }
+
+    /// Rejects structs/enums that contain themselves *by value*, directly or
+    /// through a chain of struct fields / enum variant payloads — such a
+    /// type would need infinite space. Reaching itself through a `শেয়ার`,
+    /// array, or map field is fine: those are pointers, which is exactly how
+    /// recursive data structures (lists, trees, ASTs) are built. Struct and
+    /// enum names share this one checker because a cycle can cross between
+    /// the two (a struct field of enum type whose variant holds that struct,
+    /// etc).
+    fn check_type_cycles(&mut self, prog: &Program) {
+        for decl in &prog.structs {
+            let start = &decl.name.name;
+            let mut seen = std::collections::HashSet::new();
+            if let Some(path) = self.value_cycle_from(start, start, &mut seen) {
+                self.err(
+                    decl.name.pos,
+                    format!(
+                        "'{}' নিজেকেই ধারণ করছে ({}) — অসীম আকার। পুনরাবৃত্ত গঠনের জন্য 'শেয়ার {}' বা '{}[]' ব্যবহার করুন",
+                        start, path, start, start
+                    ),
+                );
+            }
+        }
+        for decl in &prog.enums {
+            let start = &decl.name.name;
+            let mut seen = std::collections::HashSet::new();
+            if let Some(path) = self.value_cycle_from(start, start, &mut seen) {

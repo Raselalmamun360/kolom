@@ -1,0 +1,87 @@
+=== 01_hello
+=== 02_variables
+=== 03_functions
+=== 04_control_flow
+=== 05_strings
+=== 06_escapes
+=== 07_arrays
+=== 08_const_float
+=== 09_err_lex
+ERR	lex	3	13	অপ্রত্যাশিত ক্যারেক্টর '@'
+=== 10_err_div_zero
+=== 11_err_type_assign
+ERR	sema	5	12	'বয়স' একটি সংখ্যা। এখানে লেখা নির্ধারণ করা যাবে না।
+=== 12_err_move
+ERR	sema	7	10	'ক' ইতিমধ্যে 'খ'-তে মুভ হয়ে গেছে। মুভ হওয়ার পর 'ক' ব্যবহার করা যাবে না।
+=== 13_ok_copy
+=== 14_err_arity
+ERR	sema	9	13	'যোগ' ২টি প্যারামিটার নেয়, ১টি পেয়েছে
+=== 15_err_mixed_array
+ERR	sema	3	22	অ্যারের সব এলিমেন্ট একই টাইপের হতে হবে — 'সংখ্যা' প্রত্যাশিত, 'লেখা' পাওয়া গেছে
+=== 16_err_empty_array
+ERR	sema	3	9	খালি অ্যারের টাইপ অনুমান করা যায় না — ঘোষণায় ': টাইপ[]' দিন
+=== 17_err_bad_condition
+ERR	sema	3	5	'যদি'-এর শর্ত 'বুলিয়ান' টাইপের হতে হবে, পেয়েছে 'সংখ্যা'
+=== 18_err_add_mixed
+ERR	sema	3	18	'+' অপারেটর ('লেখা', 'সংখ্যা')-এর জন্য সংজ্ঞায়িত নয়
+=== 19_ok_for_each
+=== 20_ok_joth
+=== 21_stdlib_math
+=== 22_stdlib_string
+=== 23_stdlib_io
+=== 24_stdlib_random
+=== 25_stdlib_fs
+=== 26_stdlib_json
+=== 27_stdlib_graphics
+=== 28_user_module
+=== 29_map_type
+=== 30_struct_type
+=== 31_try_catch
+=== 32_nested_struct
+=== 33_struct_fn
+=== 34_module_struct
+=== 35_try_nested
+=== 36_continue
+=== 37_empty_array_and_const
+=== 38_mixed_arithmetic
+=== 39_struct_containers
+=== 40_print_containers
+=== 41_stdlib_fs2
+=== 42_stdlib_path
+=== 43_stdlib_matrix
+=== 44_stdlib_geometry
+=== 45_stdlib_statistics
+=== 46_builtin_sort
+=== 47_builtin_parse
+=== 48_compound_assign
+=== 49_time_deterministic
+=== 50_json_dom
+=== 51_enum_match
+=== 52_first_class_fn
+=== 53_generics
+=== 54_extern_ffi
+=== 55_module_stress
+=== 56_unreachable_match_arm
+ERR	sema	10	9	'_'-এর পরের এই শাখা কখনো পৌঁছাবে না — '_' ইতিমধ্যে বাকি সব ধরেছে
+=== 57_char_ordering
+=== 58_array_push
+=== 59_enum_in_struct
+=== 60_err_enum_struct_cycle
+ERR	sema	4	6	'বৃক্ষ' নিজেকেই ধারণ করছে (বৃক্ষ.n -> নোড.শাখা#0) — অসীম আকার। পুনরাবৃত্ত গঠনের জন্য 'শেয়ার বৃক্ষ' বা 'বৃক্ষ[]' ব্যবহার করুন
+ERR	sema	8	6	'নোড' নিজেকেই ধারণ করছে (নোড.শাখা#0 -> বৃক্ষ.n) — অসীম আকার। পুনরাবৃত্ত গঠনের জন্য 'শেয়ার নোড' বা 'নোড[]' ব্যবহার করুন
+=== 61_indirect_call
+=== 62_generic_payload_field
+=== 63_err_not_callable
+ERR	sema	5	21	এটি কলযোগ্য ফাংশন নয়
+=== 64_err_bare_constructor
+ERR	sema	14	13	'ব্যক্তি' একটি 'তথ্য' — মান বানাতে 'ব্যক্তি(...)' লিখুন
+ERR	sema	15	13	'লাল' একটি এনাম ভ্যারিয়েন্ট — মান বানাতে 'লাল()' লিখুন
+=== 65_contextual_names
+=== 66_err_struct_enum_same_name
+ERR	sema	8	6	'ট' নামে একটি 'তথ্য' আগেই আছে — এনামের আলাদা নাম দিন
+=== 67_char_code
+=== 68_err_mixed_digit_literal
+ERR	lex	3	13	একটি সংখ্যা লিটারেলে বাংলা ও ইংরেজি অঙ্ক মেশানো যাবে না
+=== 69_bracket_mismatch
+ERR	lex	3	15	অমিল বন্ধকরণ ']'
+=== 70_block_comment

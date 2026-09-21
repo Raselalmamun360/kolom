@@ -54,10 +54,15 @@ fn main() -> ExitCode {
             let file = args[1..].iter().find(|a| !a.starts_with("--"));
             cmd_lex(file, stable)
         }
-        Some("ast") => {
+                Some("ast") => {
             let stable = args.iter().any(|a| a == "--stable");
             let file = args[1..].iter().find(|a| !a.starts_with("--"));
             cmd_ast(file, stable)
+        }
+        Some("sema") => {
+            let stable = args.iter().any(|a| a == "--stable");
+            let file = args[1..].iter().find(|a| !a.starts_with("--"));
+            cmd_sema(file, stable)
         }
         Some("version") | Some("--version") | Some("-V") | Some("সংস্করণ") => {
             println!("কলম {}", VERSION);
@@ -596,10 +601,58 @@ fn cmd_ast(path: Option<&String>, stable: bool) -> ExitCode {
         }
         return ExitCode::FAILURE;
     }
-    if stable {
+        if stable {
         print!("{}", stable_ast::dump(&prog));
     } else {
         println!("{:#?}", prog);
+    }
+    ExitCode::SUCCESS
+}
+
+/// Runs the type-checker (`kolom_sema::analyze`) and, in `--stable` mode, prints
+/// one `ERR<TAB>sema<TAB>line<TAB>col<TAB>message` record per diagnostic —
+/// matching the format `kolom ast --stable` uses for lex/parse errors, so the
+/// self-hosted analyzer in `selfhost/compiler/সিমা.ক` can be diffed against it.
+fn cmd_sema(path: Option<&String>, stable: bool) -> ExitCode {
+    let (src, file) = match read_source(path) {
+        Ok(x) => x,
+        Err(c) => return c,
+    };
+    let (tokens, lex_errs) = lex(&src);
+    if !lex_errs.is_empty() {
+        if stable {
+            print!("{}", stable_ast::dump_errors("lex", &lex_errs));
+        } else {
+            print_diags("ত্রুটি", &file, &lex_errs);
+        }
+        return ExitCode::FAILURE;
+    }
+    let (mut prog, parse_errs) = kolom_syntax::parse(tokens);
+    if !parse_errs.is_empty() {
+        if stable {
+            print!("{}", stable_ast::dump_errors("parse", &parse_errs));
+        } else {
+            print_diags("ত্রুটি", &file, &parse_errs);
+        }
+        return ExitCode::FAILURE;
+    }
+    let name = display_file_name(&file);
+    let main_dir = std::path::Path::new(&file)
+        .parent()
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| std::path::PathBuf::from("."));
+    if let Err(e) = resolve_user_modules(&mut prog, &main_dir) {
+        eprintln!("ত্রুটি: {}", e);
+        return ExitCode::FAILURE;
+    }
+    let sema_errs = kolom_sema::analyze(&prog);
+    if !sema_errs.is_empty() {
+        if stable {
+                        print!("{}", stable_ast::dump_errors("sema", &sema_errs));
+        } else {
+            print_diags("ত্রুটি", &name, &sema_errs);
+        }
+        return ExitCode::FAILURE;
     }
     ExitCode::SUCCESS
 }

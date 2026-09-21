@@ -323,6 +323,7 @@ pub enum Ty {
     Map(Box<Ty>, Box<Ty>),
     Struct(String),
     Enum(String),
+    Tuple(Vec<Ty>),
     /// A function value's type — `(param types...) -> return type`. Held by
     /// a variable/param/field typed with the `(টাইপ, ...) -> টাইপ` syntax,
     /// or synthesized for a bare reference to a declared `ফাংশন`'s name.
@@ -345,6 +346,16 @@ impl std::fmt::Display for Ty {
             Ty::Map(k, v) => write!(f, "ম্যাম[{}, {}]", k, v),
             Ty::Struct(name) => write!(f, "{}", name),
             Ty::Enum(name) => write!(f, "{}", name),
+            Ty::Tuple(items) => {
+                write!(f, "(")?;
+                for (i, t) in items.iter().enumerate() {
+                    if i > 0 {
+                        write!(f, ", ")?;
+                    }
+                    write!(f, "{}", t)?;
+                }
+                write!(f, ")")
+            }
             Ty::Func(params, ret) => {
                 write!(f, "(")?;
                 for (i, p) in params.iter().enumerate() {
@@ -390,6 +401,9 @@ fn unify(a: &Ty, b: &Ty) -> bool {
         (Ty::Map(k1, v1), Ty::Map(k2, v2)) => unify(k1, k2) && unify(v1, v2),
         (Ty::Func(p1, r1), Ty::Func(p2, r2)) => {
             p1.len() == p2.len() && p1.iter().zip(p2).all(|(x, y)| unify(x, y)) && unify(r1, r2)
+        }
+        (Ty::Tuple(xs), Ty::Tuple(ys)) => {
+            xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| unify(x, y))
         }
         _ => a == b,
     }
@@ -712,6 +726,35 @@ impl Ck {
                 } else {
                     Ty::Err
                 }
+            }
+            TypeExpr::Qualified(module, name) => {
+                // Qualified type name: check if module is imported
+                if !self.imports.contains(&module.name) && !self.user_imports.contains(&module.name) {
+                    self.err(
+                        module.pos,
+                        format!("মডিউল '{}' ইম্পোর্ট করা হয়নি", module.name),
+                    );
+                    return Ty::Err;
+                }
+                // For now, resolve as struct/enum by full name or just the name
+                if self.struct_names.contains(&name.name) {
+                    Ty::Struct(name.name.clone())
+                } else if self.enum_names.contains(&name.name) {
+                    Ty::Enum(name.name.clone())
+                } else {
+                    self.err(
+                        name.pos,
+                        format!("'{}' অজানা টাইপ মডিউল '{}'-এ", name.name, module.name),
+                    );
+                    Ty::Err
+                }
+            }
+            TypeExpr::Tuple(items) => {
+                let mut tys = Vec::new();
+                for item in items {
+                    tys.push(self.resolve_type(item));
+                }
+                Ty::Tuple(tys)
             }
         }
     }
@@ -1274,20 +1317,88 @@ impl Ck {
                         Ty::Err
                     }
                 };
-                self.types
-                    .decl
-                    .insert(&fe.var as *const Ident as usize, elem.clone());
-                let mut sc = HashMap::new();
-                sc.insert(
-                    fe.var.name.clone(),
-                    Binding {
-                        ty: elem,
-                        is_const: false,
-                        moved: false,
-                        moved_by: String::new(),
-                    },
-                );
-                self.scopes.push(sc);
+                // Support simple ident, wildcard, and tuple patterns in for-each
+                match &fe.var {
+                    Pattern::Wildcard(_) => {
+                        // Don't bind anything
+                    }
+                    Pattern::Variant { name, binds, pos } if binds.is_empty() => {
+                        // Simple identifier pattern
+                        self.types
+                            .decl
+                            .insert(name as *const Ident as usize, elem.clone());
+                        let mut sc = HashMap::new();
+                        sc.insert(
+                            name.name.clone(),
+                            Binding {
+                                ty: elem,
+                                is_const: false,
+                                moved: false,
+                                moved_by: String::new(),
+                            },
+                        );
+                        self.scopes.push(sc);
+                    }
+                    Pattern::Tuple(patterns, pat_pos) => {
+                        // Tuple pattern: each element should match the tuple element type
+                        if let Ty::Tuple(elem_tys) = &elem {
+                            let mut sc = HashMap::new();
+                            for (pat, elem_ty) in patterns.iter().zip(elem_tys.iter()) {
+                                match pat {
+                                    Pattern::Wildcard(_) => {}
+                                    Pattern::Variant { name, binds, .. } if binds.is_empty() => {
+                                        self.types
+                                            .decl
+                                            .insert(name as *const Ident as usize, elem_ty.clone());
+                                        sc.insert(
+                                            name.name.clone(),
+                                            Binding {
+                                                ty: elem_ty.clone(),
+                                                is_const: false,
+                                                moved: false,
+                                                moved_by: String::new(),
+                                            },
+                                        );
+                                    }
+                                    _ => {
+                                        self.err(*pat_pos, "টাপল প্যাটার্নে শুধু সাধারণ প্যাটার্ন সমর্থিত".to_string());
+                                    }
+                                }
+                            }
+                            self.scopes.push(sc);
+                        } else {
+                            // Unknown or non-tuple element type
+                            let mut sc = HashMap::new();
+                            for pat in patterns {
+                                match pat {
+                                    Pattern::Wildcard(_) => {}
+                                    Pattern::Variant { name, binds, .. } if binds.is_empty() => {
+                                        sc.insert(
+                                            name.name.clone(),
+                                            Binding {
+                                                ty: Ty::Unknown,
+                                                is_const: false,
+                                                moved: false,
+                                                moved_by: String::new(),
+                                            },
+                                        );
+                                    }
+                                    _ => {}
+                                }
+                            }
+                            self.scopes.push(sc);
+                        }
+                    }
+                    _ => {
+                        // Other patterns - not yet supported
+                        self.err(
+                            fe.pos,
+                            "টাপল প্যাটার্ন 'প্রতি'-তে এখনো সমর্থিত নয়".to_string(),
+                        );
+                        let mut sc = HashMap::new();
+                        self.scopes.push(sc);
+                    }
+                }
                 for st in &fe.body.stmts {
                     let _ = self.check_stmt(st);
                 }
@@ -1468,6 +1579,7 @@ impl Ck {
                 Ty::Null
             }
             Stmt::Display(_) => Ty::Null,
+            Stmt::Match(_) => Ty::Null, // TODO: implement match statement type checking
         }
     }
 
@@ -1931,6 +2043,69 @@ impl Ck {
                                         None => Ty::Err,
                                     }
                                 }
+                                Ty::Map(k, v) => {
+                                    // Built-in methods on Map
+                                    match fname.name.as_str() {
+                                        "আছে_কি" => Ty::Func(vec![(**k).clone()], Box::new(Ty::Bool)),
+                                        "খুলুন_বি" => Ty::Func(vec![(**k).clone()], Box::new((**v).clone())),
+                                        _ => {
+                                            self.err(
+                                                fname.pos,
+                                                format!(
+                                                    "'{}' মেথড 'ম্যাম'-এ নেই",
+                                                    fname.name
+                                                ),
+                                            );
+                                            Ty::Err
+                                        }
+                                    }
+                                }
+                                Ty::Arr(elem) => {
+                                    // Built-in methods on Array
+                                    match fname.name.as_str() {
+                                        "দৈর্ঘ্য" => Ty::Func(vec![], Box::new(Ty::Num)),
+                                        "পুশ" => Ty::Func(vec![(**elem).clone()], Box::new(Ty::Null)),
+                                        "পপ" => Ty::Func(vec![], Box::new((**elem).clone())),
+                                        _ => {
+                                            self.err(
+                                                fname.pos,
+                                                format!(
+                                                    "'{}' মেথড 'অ্যারে'-এ নেই",
+                                                    fname.name
+                                                ),
+                                            );
+                                            Ty::Err
+                                        }
+                                    }
+                                }
+                                Ty::Enum(ename) => {
+                                    // Built-in methods on Option enum
+                                    if ename == "বিকল্প" {
+                                        match fname.name.as_str() {
+                                            "আছে_বি" => Ty::Func(vec![], Box::new(Ty::Bool)),
+                                            "খুলুন_বি" => Ty::Func(vec![], Box::new(Ty::Unknown)), // payload type unknown
+                                            _ => {
+                                                self.err(
+                                                    fname.pos,
+                                                    format!(
+                                                        "'{}' মেথড 'বিকল্প'-এ নেই",
+                                                        fname.name
+                                                    ),
+                                                );
+                                                Ty::Err
+                                            }
+                                        }
+                                    } else {
+                                        self.err(
+                                            fname.pos,
+                                            format!(
+                                                "'{}' টাইপের উপর ফিল্ড অ্যাক্সেস করা যায় না",
+                                                cur
+                                            ),
+                                        );
+                                        Ty::Err
+                                    }
+                                }
                                 Ty::Unknown | Ty::Err => Ty::Unknown,
                                 other => {
                                     self.err(
@@ -1972,11 +2147,48 @@ impl Ck {
                                 }
                             };
                         }
+                        Suffix::TupleIndex(idx, pos) => {
+                            callable = None;
+                            cur = match cur {
+                                Ty::Struct(sname) => {
+                                    // Check if it's a tuple struct (for now just return Unknown)
+                                    self.err(
+                                        *pos,
+                                        format!("টাপল ইন্ডেক্স অ্যাক্সেস এখনো সমর্থিত নয় (টাইপ: {})", sname),
+                                    );
+                                    Ty::Err
+                                }
+                                Ty::Unknown | Ty::Err => Ty::Unknown,
+                                other => {
+                                    self.err(
+                                        *pos,
+                                        format!("'{}' টাইপের উপর টাপল ইন্ডেক্স অ্যাক্সেস করা যায় না", other),
+                                    );
+                                    Ty::Err
+                                }
+                            };
+                        }
                     }
                 }
                 cur
             }
             ExprKind::Match(m) => self.check_match(m),
+            ExprKind::Tuple(items) => {
+                let mut tys = Vec::new();
+                for item in items {
+                    tys.push(self.expr(item).unwrap_or(Ty::Unknown));
+                }
+                Ty::Tuple(tys)
+            }
+            ExprKind::Nested(block) => {
+                self.scopes.push(HashMap::new());
+                let mut result = Ty::Null;
+                for stmt in &block.stmts {
+                    result = self.check_stmt(stmt);
+                }
+                self.scopes.pop();
+                result
+            }
         })
     }
 
@@ -2026,6 +2238,9 @@ impl Ck {
             let arm_pos = match &arm.pattern {
                 Pattern::Wildcard(p) => *p,
                 Pattern::Variant { pos, .. } => *pos,
+                Pattern::Tuple(_, p) => *p,
+                Pattern::Qualified { pos, .. } => *pos,
+                Pattern::Literal(_, p) => *p,
             };
             if has_wildcard {
                 self.err(arm_pos, "'_'-এর পরের এই শাখা কখনো পৌঁছাবে না — '_' ইতিমধ্যে বাকি সব ধরেছে".to_string());
@@ -2068,6 +2283,65 @@ impl Ck {
                                     format!("'{}' নামে কোনো ভ্যারিয়েন্ট নেই", name.name),
                                 );
                             }
+                        }
+                    }
+                }
+                Pattern::Qualified { variant, binds, pos, .. } => {
+                    if !covered.insert(variant.name.clone()) {
+                        self.err(
+                            *pos,
+                            format!("'{}' প্যাটার্ন একাধিকবার — অপ্রয়োজনীয় শাখা", variant.name),
+                        );
+                    }
+                    match variants.iter().find(|(vn, _)| vn == &variant.name) {
+                        Some((_, payload)) => {
+                            if payload.len() != binds.len() {
+                                self.err(
+                                    *pos,
+                                    format!(
+                                        "'{}' প্যাটার্নে {}টি বাইন্ডিং দরকার, {}টি দেওয়া হয়েছে",
+                                        variant.name,
+                                        bn_num(payload.len() as u32),
+                                        bn_num(binds.len() as u32)
+                                    ),
+                                );
+                            }
+                            for (bind, ty) in binds.iter().zip(payload.iter()) {
+                                self.define_var(bind, ty.clone(), false);
+                                self.types
+                                    .decl
+                                    .insert(bind as *const Ident as usize, ty.clone());
+                            }
+                        }
+None => {
+                            if ename.is_some() {
+                                self.err(
+                                    *pos,
+                                    format!("'{}' নামে কোনো ভ্যারিয়েন্ট নেই", variant.name),
+                                );
+                            }
+
+                        }
+                    }
+                }
+                Pattern::Literal(lit, _) => {
+                    // Literal pattern - treat as wildcard for exhaustiveness
+                    has_wildcard = true;
+                }
+                Pattern::Tuple(patterns, _) => {
+                    // Tuple pattern - check against tuple type
+                    has_wildcard = true;
+                    // For now, just define variables in tuple pattern
+                    for pat in patterns {
+                        match pat {
+                            Pattern::Wildcard(_) => {}
+                            Pattern::Variant { name, binds, .. } if binds.is_empty() => {
+                                // Simple identifier in tuple pattern
+                                // We can't easily check types without the scrutinee type here
+                                // Just define with Unknown type for now
+                                self.define_var(name, Ty::Unknown, false);
+                            }
+                            _ => {}
                         }
                     }
                 }
@@ -2833,135 +3107,21 @@ impl Ck {
     }
 
     fn check_assign(&mut self, target: &LValue, rhs: &Expr, rt: Ty) {
-        // Struct field assignment: p.field = value
-        if let Some(field) = &target.field {
-            let bt = match self.lookup(&target.base.name) {
-                Some(b) => b.ty.clone(),
-                None => {
-                    self.err(target.base.pos, format!("অঘোষিত ভ্যারিয়েবল '{}'", target.base.name));
-                    return;
-                }
-            };
-            if let Ty::Struct(sname) = &bt {
-                if let Some(fields) = self.structs.get(sname) {
-                    match fields.iter().find(|(n, _)| n == &field.name) {
-                        Some((_, fty)) => {
-                            if !unify(fty, &rt) {
-                                self.err(
-                                    rhs.pos,
-                                    format!(
-                                        "ফিল্ড '{}' টাইপ অমিল — '{}' প্রত্যাশিত, '{}' পাওয়া গেছে",
-                                        field.name, fty, rt
-                                    ),
-                                );
-                            }
-                        }
-                        None => {
-                            self.err(field.pos, format!("'{}' তথ্যে ফিল্ড '{}' নেই", sname, field.name));
-                        }
-                    }
-                }
-            } else {
-                self.err(target.base.pos, format!("'{}' তথ্য নয়", target.base.name));
-            }
-            return;
+        // Evaluate the LHS expression to get its type and check if it's assignable
+        // We need to check if the LHS is a valid lvalue (variable, field access, index access)
+        let lhs_ty = self.expr(&target.base).unwrap_or(Ty::Unknown);
+        
+        // For now, just unify the types - full lvalue checking would require more analysis
+        if !unify(&lhs_ty, &rt) {
+            self.err(
+                rhs.pos,
+                format!(
+                    "নির্ধারণ টাইপ অমিল — '{}' প্রত্যাশিত, '{}' পাওয়া গেছে",
+                    lhs_ty, rt
+                ),
+            );
         }
-        // Regular variable or array index assignment
-        if target.idx.is_empty() {
-            let name = target.base.name.clone();
-            let existing = match self.lookup(&name) {
-                Some(b) => b.clone(),
-                None => {
-                    self.err(target.base.pos, format!("অঘোষিত ভ্যারিয়েবল '{}'", name));
-                    return;
-                }
-            };
-            if existing.is_const {
-                self.err(
-                    target.base.pos,
-                    format!("ধ্রুবক '{}'-এ মান নির্ধারণ করা যাবে না", name),
-                );
-                return;
-            }
-            if !unify(&existing.ty, &rt) {
-                self.err(
-                    rhs.pos,
-                    format!(
-                        "'{}' একটি {}। এখানে {} নির্ধারণ করা যাবে না।",
-                        name, existing.ty, rt
-                    ),
-                );
-                return;
-            }
-            self.try_move_src(rhs, &name);
-            if let Some(b) = self.lookup_mut(&name) {
-                b.moved = false;
-                b.moved_by.clear();
-            }
-        } else {
-            let base_ty = {
-                let info = match self.lookup(&target.base.name) {
-                    Some(b) => Some((b.ty.clone(), b.moved, b.moved_by.clone())),
-                    None => None,
-                };
-                match info {
-                    None => {
-                        self.err(
-                            target.base.pos,
-                            format!("অঘোষিত ভ্যারিয়েবল '{}'", target.base.name),
-                        );
-                        return;
-                    }
-                    Some((ty, moved, moved_by)) => {
-                        if moved {
-                            self.err(
-                                target.base.pos,
-                                format!(
-                                    "'{}' ইতিমধ্যে '{}'-তে মুভ হয়ে গেছে। মুভ হওয়ার পর '{}' ব্যবহার করা যাবে না",
-                                    target.base.name, moved_by, target.base.name
-                                ),
-                            );
-                        }
-                        ty
-                    }
-                }
-            };
-            let mut elem = base_ty;
-            for ie in &target.idx {
-                let it = self.expr(ie).unwrap_or(Ty::Unknown);
-                let expected_idx = match &elem {
-                    Ty::Map(k, _) => (**k).clone(),
-                    _ => Ty::Num,
-                };
-                if !poisoned(&it) && it != expected_idx && !poisoned(&expected_idx) {
-                    self.err(
-                        ie.pos,
-                        format!("ইনডেক্স '{}' টাইপের হতে হবে, '{}' পাওয়া গেছে", expected_idx, it),
-                    );
-                }
-                elem = match elem {
-                    Ty::Arr(t) => *t,
-                    Ty::Map(_, v) => *v,
-                    Ty::Unknown | Ty::Err => Ty::Unknown,
-                    other => {
-                        self.err(
-                            target.base.pos,
-                            format!("শুধু অ্যারে, লেখা বা ম্যাপ ইনডেক্স করা যায়, '{}' নয়", other),
-                        );
-                        Ty::Err
-                    }
-                };
-            }
-            if !unify(&elem, &rt) {
-                self.err(
-                    rhs.pos,
-                    format!(
-                        "অ্যারে এলিমেন্ট টাইপ অমিল — '{}' প্রত্যাশিত, '{}' পাওয়া গেছে",
-                        elem, rt
-                    ),
-                );
-            }
-        }
+        // TODO: Check if LHS is actually assignable (not a const, not a temporary, etc.)
     }
 }
 

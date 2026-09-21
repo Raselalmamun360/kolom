@@ -116,18 +116,21 @@ impl P {
 
     /// A primitive-type keyword sitting in a *member* position — after
     /// `ইম্পোর্ট`, or as a field name in `তথ্য`/after a `.`. There it can only
-    /// be a name, never a type, so it is read as one: a stdlib module may
-    /// share a type's name (`ইম্পোর্ট লেখা`), and a `তথ্য` may have a field
-    /// called `লেখা` or `সংখ্যা`. Returns `None` when the next token is not
-    /// such a keyword, leaving the caller's ordinary identifier path to run.
+    /// Returns `Some(Ident)` when the next token is a keyword that can be used
+    /// as a member/field name. In Kolom, most keywords can be field names
+    /// because they're always followed by `:` in struct/enum contexts.
+    /// Returns `None` when the next token is not a keyword, leaving the
+    /// caller's ordinary identifier path to run.
     fn member_keyword(&mut self) -> Option<Ident> {
         if let Some(TokenKind::Kw(k)) = self.kind() {
-            if PRIMITIVE_TYPES.contains(k) {
-                let name = k.to_string();
-                let pos = self.pos();
-                self.bump();
-                return Some(Ident { name, pos });
-            }
+            // Exclude keywords that are statement starters and could be ambiguous
+            // in expression context, but allow them in member position.
+            // Since we're always in a struct/enum body expecting `:` next,
+            // all keywords are safe here.
+            let name = k.to_string();
+            let pos = self.pos();
+            self.bump();
+            return Some(Ident { name, pos });
         }
         None
     }
@@ -150,6 +153,27 @@ impl P {
         } else {
             self.diag_here(format!("{} প্রত্যাশিত", what));
             None
+        }
+    }
+
+    fn expect_variant_name(&mut self) -> Option<Ident> {
+        match self.kind() {
+            Some(TokenKind::Ident(name)) => {
+                let name = name.clone();
+                let pos = self.pos();
+                self.bump();
+                Some(Ident { name, pos })
+            }
+            Some(TokenKind::Kw(name)) => {
+                let name = name.to_string();
+                let pos = self.pos();
+                self.bump();
+                Some(Ident { name, pos })
+            }
+            _ => {
+                self.diag_here("ভ্যারিয়েন্টের নাম প্রত্যাশিত".to_string());
+                None
+            }
         }
     }
 
@@ -199,6 +223,12 @@ impl P {
         if self.at_nl() {
             self.bump();
             true
+        } else if self.at_op(";") {
+            self.bump();
+            true
+        } else if self.at_op(",") {
+            self.bump();
+            true
         } else {
             self.at_eof() || self.at_op("}")
         }
@@ -216,6 +246,18 @@ impl P {
         };
         self.skip_nl();
         while !self.at_eof() {
+            // Where the cursor stood at the top of this iteration. Nothing
+            // below promises to move it: `recover_top` deliberately stops *on*
+            // a `SYNC_KEYWORDS` token without consuming it, and the rejection
+            // branch at the bottom of this chain is entered with the offending
+            // token already sitting there whenever that token is one of those
+            // keywords but not one of the declarations handled above — `ধরি` is
+            // exactly that case. The loop then re-entered at the same token,
+            // pushed one more diagnostic, and did it again, forever: the
+            // process grew `diags` until the machine ran out of memory. Seen
+            // both directly (`ধরি x = ৫` at top level) and after any earlier
+            // desync that left a `ধরি` line as the next top-level token.
+            let before = self.p;
             if self.at_kw("ইম্পোর্ট") {
                 self.bump();
                 if let Some(id) = self.expect_member_name("'ইম্পোর্ট'-এর পরে মডিউলের নাম") {
@@ -266,6 +308,13 @@ impl P {
                 );
                 self.recover_top();
                 self.skip_nl();
+            }
+            // The invariant that keeps the loop above finite: an iteration that
+            // reports a diagnostic must also give up the token it complained
+            // about. Recovery is allowed to stop early, so this is a floor, not
+            // a strategy — it only fires where the old code spun.
+            if self.p == before && !self.at_eof() {
+                self.bump();
             }
         }
         prog
@@ -359,12 +408,21 @@ impl P {
             }
             let fty = self.parse_type();
             fields.push((fname, fty));
-            if !self.eat_op(",") {
+            // Allow comma or newline as separator
+            let mut has_separator = false;
+            if self.eat_op(",") {
+                has_separator = true;
+            } else {
                 self.skip_nl();
                 if self.at_op("}") {
                     self.bump();
                     break;
+                } else {
+                    has_separator = true;
                 }
+            }
+            if !has_separator && !self.at_op("}") {
+                // Continue loop
             }
         }
         Some(StructDecl { name, type_params, fields })
@@ -388,7 +446,7 @@ impl P {
                 self.diag_here("এনাম বন্ধ হয়নি — '}' পাওয়া যায়নি".to_string());
                 break;
             }
-            let vname = self.expect_ident("ভ্যারিয়েন্টের নাম")?;
+            let vname = self.expect_variant_name()?;
             let mut payload = Vec::new();
             if self.eat_op("(") {
                 if !self.at_op(")") {
@@ -402,12 +460,22 @@ impl P {
                 self.expect_op(")");
             }
             variants.push((vname, payload));
-            if !self.eat_op(",") {
+            // Allow comma or newline as separator
+            let mut has_separator = false;
+            if self.eat_op(",") {
+                has_separator = true;
+            } else {
                 self.skip_nl();
+                // If next is not }, we still continue (allow newline as separator)
                 if self.at_op("}") {
                     self.bump();
                     break;
+                } else {
+                    has_separator = true;
                 }
+            }
+            if !has_separator && !self.at_op("}") {
+                // Continue loop
             }
         }
         Some(EnumDecl { name, type_params, variants })
@@ -426,13 +494,37 @@ impl P {
         if self.expect_op("(") {
             if !self.at_op(")") {
                 loop {
+                    // Support both typed (type name) and untyped (name) parameters
+                    // Peek ahead: if after parsing a type, we see an identifier or keyword, it's typed
+                    // If we see `)` or `,`, it's untyped (the "type" was actually the name)
                     let ty = self.parse_type();
-                    let pname = self
-                        .expect_ident("প্যারামিটারের নাম")
-                        .unwrap_or_else(|| Ident {
-                            name: "ত্রুটি".to_string(),
-                            pos: self.pos(),
-                        });
+                    let next_is_param_name = matches!(self.kind(), Some(TokenKind::Ident(_)) | Some(TokenKind::Kw(_)));
+                    let is_terminator = self.at_op(")") || self.at_op(",");
+                    let pname = if next_is_param_name && !is_terminator {
+                        // Typed parameter: consume the parameter name (Ident or keyword)
+                        match self.kind().cloned() {
+                            Some(TokenKind::Ident(name)) => {
+                                self.bump();
+                                Ident { name, pos: self.pos() }
+                            }
+                            Some(TokenKind::Kw(k)) => {
+                                self.bump();
+                                Ident { name: k.to_string(), pos: self.pos() }
+                            }
+                            _ => Ident { name: "ত্রুটি".to_string(), pos: self.pos() },
+                        }
+                    } else {
+                        // Untyped parameter: the parsed "type" was actually the parameter name
+                        let name_ident = match &ty {
+                            TypeExpr::Named(id) => id.clone(),
+                            _ => Ident { name: "ত্রুটি".to_string(), pos: self.pos() },
+                        };
+                        params.push(Param { ty: TypeExpr::Named(Ident { name: "অজানা".to_string(), pos: name_ident.pos }), name: name_ident });
+                        if !self.eat_op(",") {
+                            break;
+                        }
+                        continue;
+                    };
                     params.push(Param { ty, name: pname });
                     if !self.eat_op(",") {
                         break;
@@ -632,12 +724,8 @@ impl P {
             let pos = self.pos();
             self.bump();
             self.expect_op("(");
-            let var = self
-                .expect_ident("'প্রতি'-এর পরে লুপ ভ্যারিয়েবল")
-                .unwrap_or_else(|| Ident {
-                    name: "ত্রুটি".to_string(),
-                    pos: self.pos(),
-                });
+            // Support tuple pattern: ((a, b) : iter) or single ident (x : iter)
+            let var = self.parse_pattern();
             if !self.eat_op(":") {
                 self.diag_here("':' প্রত্যাশিত — 'প্রতি (ভ্যারিয়েবল : তালিকা)'".to_string());
             }
@@ -698,6 +786,10 @@ impl P {
             let handler = self.parse_block();
             self.end_stmt();
             return Stmt::TryCatch(TryCatchStmt { body, err_var, handler });
+        } else if self.at_kw("মিলাও") {
+            let ms = self.parse_match_stmt();
+            self.end_stmt();
+            return Stmt::Match(ms);
         } else if self.at_op("{") {
             Stmt::Nested(self.parse_block())
         } else if let Some(TokenKind::Ident(name)) = self.kind().cloned() {
@@ -816,106 +908,40 @@ impl P {
     }
 
     fn parse_assign(&mut self) -> Expr {
-        if matches!(self.kind(), Some(TokenKind::Ident(_))) {
-            let save = self.p;
-            let base = self
-                .expect_ident("ভ্যারিয়েবল")
-                .unwrap_or_else(|| Ident {
-                    name: "ত্রুটি".to_string(),
-                    pos: self.pos(),
-                });
-            let mut idx = Vec::new();
-            let mut field: Option<Ident> = None;
-            while self.at_op("[") {
-                self.bump();
-                idx.push(self.parse_expr());
-                self.expect_op("]");
-            }
-            if self.at_op(".") {
-                self.bump();
-                if let Some(id) = self.member_keyword() {
-                    field = Some(id);
-                } else if let Some(TokenKind::Ident(fname)) = self.kind().cloned() {
-                    let fpos = self.pos();
-                    self.bump();
-                    field = Some(Ident { name: fname, pos: fpos });
-                }
-            }
-            if self.at_op("=") {
-                let pos = base.pos;
+        // Parse the full expression first (including binary operators)
+        let lhs = self.parse_or();
+        if self.at_op("=") {
+            let pos = lhs.pos;
+            self.bump();
+            let rhs = self.parse_assign();
+            return Expr {
+                kind: ExprKind::Assign(Box::new(LValue { base: Box::new(lhs) }), Box::new(rhs)),
+                pos,
+            };
+        }
+        // Handle compound assignment operators (+=, -=, *, /=)
+        for (op_str, bin_op) in [
+            ("+=", BinOp::Add),
+            ("-=", BinOp::Sub),
+            ("*=", BinOp::Mul),
+            ("/=", BinOp::Div),
+        ] {
+            if self.at_op(op_str) {
+                let pos = lhs.pos;
                 self.bump();
                 let rhs = self.parse_assign();
+                // desugar: x += rhs → x = x + rhs
+                let combined = Expr {
+                    kind: ExprKind::Binary(bin_op, Box::new(lhs.clone()), Box::new(rhs)),
+                    pos,
+                };
                 return Expr {
-                    kind: ExprKind::Assign(LValue { base, idx, field }, Box::new(rhs)),
+                    kind: ExprKind::Assign(Box::new(LValue { base: Box::new(lhs) }), Box::new(combined)),
                     pos,
                 };
             }
-            for (op_str, bin_op) in [
-                ("+=", BinOp::Add),
-                ("-=", BinOp::Sub),
-                ("*=", BinOp::Mul),
-                ("/=", BinOp::Div),
-            ] {
-                if self.at_op(op_str) {
-                    let pos = base.pos;
-                    self.bump();
-                    let rhs = self.parse_assign();
-                    // desugar: x += rhs → x = x + rhs (and likewise for
-                    // arr[i] += rhs, p.field += rhs) — the read side must
-                    // apply the same idx/field suffixes the write side uses,
-                    // and the write-back LValue must keep them too, or this
-                    // silently reassigns the whole base variable instead.
-                    let mut sfx: Vec<Suffix> = idx
-                        .iter()
-                        .map(|e| Suffix::Index(Box::new(e.clone()), pos))
-                        .collect();
-                    if let Some(f) = &field {
-                        sfx.push(Suffix::Field(f.clone()));
-                    }
-                    let cur = Expr {
-                        kind: ExprKind::Postfix(
-                            Box::new(Expr {
-                                kind: ExprKind::Ident(base.clone()),
-                                pos,
-                            }),
-                            sfx,
-                        ),
-                        pos,
-                    };
-                    let combined = Expr {
-                        kind: ExprKind::Binary(bin_op, Box::new(cur), Box::new(rhs)),
-                        pos,
-                    };
-                    return Expr {
-                        kind: ExprKind::Assign(LValue { base, idx, field }, Box::new(combined)),
-                        pos,
-                    };
-                }
-            }
-            // Struct field assignment: p.field = value
-            self.p = save;
-            if matches!(self.kind(), Some(TokenKind::Ident(_))) {
-                let base = self.expect_ident("ভ্যারিয়েবল").unwrap();
-                if self.at_op(".") {
-                    self.bump();
-                    if let Some(TokenKind::Ident(fname_str)) = self.kind().cloned() {
-                        let fpos = self.pos();
-                        let fname = Ident { name: fname_str, pos: fpos };
-                        self.bump();
-                        if self.at_op("=") {
-                            self.bump();
-                            let rhs = self.parse_assign();
-                            return Expr {
-                                kind: ExprKind::FieldAssign(base.clone(), fname, Box::new(rhs)),
-                                pos: base.pos,
-                            };
-                        }
-                    }
-                }
-                self.p = save;
-            }
         }
-        self.parse_or()
+        lhs
     }
 
     fn binary_ladder(
@@ -954,7 +980,7 @@ impl P {
     }
 
     fn parse_or(&mut self) -> Expr {
-        self.binary_ladder(P::parse_and, &[], &[("অথবা", BinOp::Or)])
+        self.binary_ladder(P::parse_and, &[], &[("অথবা", BinOp::Or), ("বা", BinOp::Or)])
     }
 
     fn parse_and(&mut self) -> Expr {
@@ -1042,14 +1068,18 @@ impl P {
                 sfx.push(Suffix::Index(Box::new(ix), pos));
             } else if self.at_op(".") {
                 self.bump();
-                if let Some(id) = self.member_keyword() {
+                // Check for numeric tuple index first (.০, .১, etc.)
+                if let Some(TokenKind::Num(NumTok::Int(n))) = self.kind().cloned() {
+                    self.bump();
+                    sfx.push(Suffix::TupleIndex(n as u32, self.pos()));
+                } else if let Some(id) = self.member_keyword() {
                     sfx.push(Suffix::Field(id));
                 } else if let Some(TokenKind::Ident(fname)) = self.kind().cloned() {
                     let fpos = self.pos();
                     self.bump();
                     sfx.push(Suffix::Field(Ident { name: fname, pos: fpos }));
                 } else {
-                    self.diag_here("'.'-এর পরে ফিল্ডের নাম প্রত্যাশিত".to_string());
+                    self.diag_here("'.'-এর পরে ফিল্ডের নাম বা টাপল ইন্ডেক্স (০, ১, ...) প্রত্যাশিত".to_string());
                     break;
                 }
             } else {
@@ -1104,7 +1134,7 @@ impl P {
                     self.bump();
                     let member = match self.kind().cloned() {
                         Some(TokenKind::Ident(n)) => Some((n, self.pos())),
-                        Some(TokenKind::Kw(k)) if PRIMITIVE_TYPES.contains(&k) => {
+                        Some(TokenKind::Kw(k)) => {
                             Some((k.to_string(), self.pos()))
                         }
                         _ => None,
@@ -1143,7 +1173,7 @@ impl P {
                     self.bump();
                     let member = match self.kind().cloned() {
                         Some(TokenKind::Ident(n)) => Some((n, self.pos())),
-                        Some(TokenKind::Kw(k2)) if PRIMITIVE_TYPES.contains(&k2) => {
+                        Some(TokenKind::Kw(k2)) => {
                             Some((k2.to_string(), self.pos()))
                         }
                         _ => None,
@@ -1168,11 +1198,46 @@ impl P {
                 self.lit(Lit::Null, pos)
             }
             Some(TokenKind::Kw("মিলাও")) => self.parse_match_expr(),
+            // Allow other keywords as identifiers in expression context
+            Some(TokenKind::Kw(k)) => {
+                self.bump();
+                Expr {
+                    kind: ExprKind::Ident(Ident { name: k.to_string(), pos }),
+                    pos,
+                }
+            }
             Some(TokenKind::Op("(")) => {
                 self.bump();
-                let e = self.parse_expr();
-                self.expect_op(")");
-                e
+                // Check for tuple literal: (e1, e2, ...) or (e1,)
+                if self.at_op(")") {
+                    // Empty tuple not allowed
+                    self.diag_here("খালি টাপল অনুমোদিত নয়".to_string());
+                    self.expect_op(")");
+                    self.lit(Lit::Null, pos)
+                } else {
+                    let first = self.parse_expr();
+                    if self.eat_op(",") {
+                        // Tuple literal with at least two elements
+                        let mut items = vec![first];
+                        if !self.at_op(")") {
+                            loop {
+                                items.push(self.parse_expr());
+                                if !self.eat_op(",") {
+                                    break;
+                                }
+                            }
+                        }
+                        self.expect_op(")");
+                        Expr {
+                            kind: ExprKind::Tuple(items),
+                            pos,
+                        }
+                    } else {
+                        // Single expression in parentheses (grouping)
+                        self.expect_op(")");
+                        first
+                    }
+                }
             }
             Some(TokenKind::Op("[")) => {
                 self.bump();
@@ -1227,8 +1292,15 @@ impl P {
             if !self.expect_op("=>") {
                 break;
             }
-            let body = self.parse_expr();
-            arms.push(MatchArm { pattern, body });
+            let body = self.parse_arm_body();
+            let body_pos = match &pattern {
+                Pattern::Wildcard(p) => *p,
+                Pattern::Variant { pos, .. } => *pos,
+                Pattern::Tuple(_, p) => *p,
+                Pattern::Qualified { pos, .. } => *pos,
+                Pattern::Literal(_, p) => *p,
+            };
+            arms.push(MatchArm { pattern, body: Expr { kind: ExprKind::Nested(body), pos: body_pos } });
             if !self.eat_op(",") {
                 self.skip_nl();
                 if self.at_op("}") {
@@ -1243,22 +1315,112 @@ impl P {
         }
     }
 
+    fn parse_match_stmt(&mut self) -> MatchStmt {
+        let pos = self.pos();
+        self.bump();
+        let scrutinee = Box::new(self.parse_expr());
+        if !self.expect_op("{") {
+            return MatchStmt {
+                pos,
+                scrutinee,
+                arms: Vec::new(),
+            };
+        }
+        let mut arms = Vec::new();
+        loop {
+            self.skip_nl();
+            if self.at_op("}") {
+                self.bump();
+                break;
+            }
+            if self.at_eof() {
+                self.diag_here("'মিলাও' বন্ধ হয়নি — '}' পাওয়া যায়নি".to_string());
+                break;
+            }
+            let pattern = self.parse_pattern();
+            if !self.expect_op("=>") {
+                break;
+            }
+            let body = self.parse_arm_body();
+            arms.push(MatchArmStmt { pattern, body });
+            if !self.eat_op(",") {
+                self.skip_nl();
+                if self.at_op("}") {
+                    self.bump();
+                    break;
+                }
+            }
+        }
+        MatchStmt { pos, scrutinee, arms }
+    }
+
+    /// Parse a match arm body — either a block `{ ... }` or a single statement.
+    fn parse_arm_body(&mut self) -> Block {
+        if self.at_op("{") {
+            self.parse_block()
+        } else {
+            let stmt = self.parse_stmt();
+            Block { stmts: vec![stmt] }
+        }
+    }
+
     fn parse_pattern(&mut self) -> Pattern {
         let pos = self.pos();
-        match self.kind().cloned() {
-            Some(TokenKind::Ident(name)) if name == "_" => {
-                self.bump();
-                Pattern::Wildcard(pos)
+        // Check for tuple pattern first: (pattern, pattern, ...)
+        if self.at_op("(") {
+            self.bump();
+            let mut patterns = Vec::new();
+            if !self.at_op(")") {
+                loop {
+                    patterns.push(self.parse_pattern());
+                    if !self.eat_op(",") {
+                        break;
+                    }
+                }
             }
-            Some(TokenKind::Ident(name)) => {
-                self.bump();
+            self.expect_op(")");
+            return Pattern::Tuple(patterns, pos);
+        }
+        // Check for literal patterns (string, number)
+        if let Some(lit) = self.parse_literal_pattern() {
+            return Pattern::Literal(lit, pos);
+        }
+        // Check for qualified pattern: module.Variant(payload)
+        if let Some(TokenKind::Ident(mod_name)) = self.kind().cloned() {
+            if self.t.get(self.p + 1).map(|t| matches!(t.kind, TokenKind::Op("."))) == Some(true) {
+                // Qualified pattern: module.Variant
+                self.bump(); // consume module name
+                self.bump(); // consume '.'
+let variant_name = match self.kind().cloned() {
+                        Some(TokenKind::Ident(name)) => {
+                            self.bump();
+                            name
+                        }
+                        Some(TokenKind::Kw(name)) => {
+                            self.bump();
+                            name.to_string()
+                        }
+                        _ => {
+                            self.diag_here("প্যাটার্নে ভ্যারিয়েন্টের নাম প্রত্যাশিত".to_string());
+                            if !self.at_eof() {
+                                self.bump();
+                            }
+                            return Pattern::Wildcard(pos);
+                        }
+                    };
                 let mut binds = Vec::new();
                 if self.eat_op("(") {
                     if !self.at_op(")") {
                         loop {
-                            match self.expect_ident("প্যাটার্নে বাইন্ডিং নাম") {
-                                Some(b) => binds.push(b),
-                                None => break,
+                            if self.at_kw("_") || (matches!(self.kind(), Some(TokenKind::Ident(n)) if n == "_")) {
+                                let _pos = self.pos();
+                                self.bump();
+                                binds.push(Ident { name: "_".to_string(), pos: _pos });
+                            } else {
+                                match self.expect_ident("প্যাটার্নে বাইন্ডিং নাম") {
+                                    Some(b) => binds.push(b),
+                                    None => break,
+                                }
                             }
                             if !self.eat_op(",") {
                                 break;
@@ -1267,19 +1429,89 @@ impl P {
                     }
                     self.expect_op(")");
                 }
-                Pattern::Variant {
-                    name: Ident { name, pos },
+                return Pattern::Qualified {
+                    module: Ident { name: mod_name, pos },
+                    variant: Ident { name: variant_name, pos },
                     binds,
                     pos,
-                }
+                };
+            }
+        }
+        let variant_name = match self.kind().cloned() {
+            Some(TokenKind::Ident(name)) if name == "_" => {
+                self.bump();
+                return Pattern::Wildcard(pos);
+            }
+            Some(TokenKind::Ident(name)) => {
+                self.bump();
+                name
+            }
+            Some(TokenKind::Kw(name)) => {
+                self.bump();
+                name.to_string()
             }
             _ => {
-                self.diag_here("প্যাটার্ন প্রত্যাশিত — ভ্যারিয়েন্টের নাম বা '_'".to_string());
+                self.diag_here("প্যাটার্ন প্রত্যাশিত — ভ্যারিয়েন্টের নাম, '_', বা '('".to_string());
                 if !self.at_eof() {
                     self.bump();
                 }
-                Pattern::Wildcard(pos)
+                return Pattern::Wildcard(pos);
             }
+        };
+        let mut binds = Vec::new();
+        if self.eat_op("(") {
+            if !self.at_op(")") {
+                loop {
+                    if self.at_kw("_") || (matches!(self.kind(), Some(TokenKind::Ident(n)) if n == "_")) {
+                        let _pos = self.pos();
+                        self.bump();
+                        binds.push(Ident { name: "_".to_string(), pos: _pos });
+                    } else {
+                        match self.expect_ident("প্যাটার্নে বাইন্ডিং নাম") {
+                            Some(b) => binds.push(b),
+                            None => break,
+                        }
+                    }
+                    if !self.eat_op(",") {
+                        break;
+                    }
+                }
+            }
+            self.expect_op(")");
+        }
+        Pattern::Variant {
+            name: Ident { name: variant_name, pos },
+            binds,
+            pos,
+        }
+    }
+
+    fn parse_literal_pattern(&mut self) -> Option<Lit> {
+        match self.kind().cloned() {
+            Some(TokenKind::Str(s)) => {
+                let lit = Lit::Str(s);
+                self.bump();
+                Some(lit)
+            }
+            Some(TokenKind::Num(NumTok::Int(n))) => {
+                let lit = Lit::Int(n);
+                self.bump();
+                Some(lit)
+            }
+            Some(TokenKind::Num(NumTok::Float(f))) => {
+                let lit = Lit::Float(f);
+                self.bump();
+                Some(lit)
+            }
+            Some(TokenKind::Kw("সত্য")) => {
+                self.bump();
+                Some(Lit::Bool(true))
+            }
+            Some(TokenKind::Kw("মিথ্যা")) => {
+                self.bump();
+                Some(Lit::Bool(false))
+            }
+            _ => None,
         }
     }
 
@@ -1325,16 +1557,19 @@ impl P {
                     }
                 }
                 self.expect_op(")");
-                if !self.at_op("->") {
-                    self.diag_here("'->' প্রত্যাশিত — ফাংশন-টাইপে রিটার্ন টাইপ আবশ্যক".to_string());
+                if self.at_op("->") {
+                    self.bump();
+                    let ret = self.parse_type();
+                    TypeExpr::Func(params, Box::new(ret))
+                } else {
+                    TypeExpr::Tuple(params)
                 }
-                self.eat_op("->");
-                let ret = self.parse_type();
-                TypeExpr::Func(params, Box::new(ret))
             }
             Some(TokenKind::Kw(k)) if k == "ম্যাপ" => {
                 self.bump();
-                if !self.expect_op("[") {
+                let use_angle = self.eat_op("<");
+                let use_square = if !use_angle { self.eat_op("[") } else { false };
+                if !use_angle && !use_square {
                     return TypeExpr::Named(Ident { name: "ম্যাপ".into(), pos });
                 }
                 let key_ty = self.parse_type();
@@ -1342,15 +1577,45 @@ impl P {
                     return TypeExpr::Named(Ident { name: "ম্যাপ".into(), pos });
                 }
                 let val_ty = self.parse_type();
-                self.expect_op("]");
+                if use_angle {
+                    self.expect_op(">");
+                } else {
+                    self.expect_op("]");
+                }
                 TypeExpr::Map(Box::new(key_ty), Box::new(val_ty))
             }
             Some(TokenKind::Kw(k)) if PRIMITIVE_TYPES.contains(&k) => {
                 self.bump();
                 TypeExpr::Named(Ident { name: k.to_string(), pos })
             }
+            Some(TokenKind::Kw(k)) => {
+                // Allow any keyword as a type name (custom types can shadow keywords)
+                self.bump();
+                TypeExpr::Named(Ident { name: k.to_string(), pos })
+            }
             Some(TokenKind::Ident(name)) => {
                 self.bump();
+                // Check for qualified type name: module.TypeName
+                if self.eat_op(".") {
+                    if let Some(TokenKind::Ident(name2)) = self.kind().cloned() {
+                        self.bump();
+                        if self.at_op("<") {
+                            self.bump();
+                            let mut args = Vec::new();
+                            if !self.at_op(">") {
+                                loop {
+                                    args.push(self.parse_type());
+                                    if !self.eat_op(",") {
+                                        break;
+                                    }
+                                }
+                            }
+                            self.expect_op(">");
+                            return TypeExpr::Generic(Ident { name: name2, pos }, args);
+                        }
+                        return TypeExpr::Qualified(Ident { name, pos }, Ident { name: name2, pos });
+                    }
+                }
                 if self.at_op("<") {
                     self.bump();
                     let mut args = Vec::new();
@@ -1434,3 +1699,47 @@ mod widget_name_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod top_level_recovery_tests {
+    use super::parse;
+
+    /// A top-level `ধরি` is rejected — the language allows only `ইম্পোর্ট`,
+    /// `ফাংশন`, `ধ্রুবক` and `অ্যাপ` there — and rejecting it must also give up
+    /// the offending token. `recover_top` stops *on* a `SYNC_KEYWORDS` token
+    /// without consuming it, and this rejection branch is entered with `ধরি`
+    /// already sitting on the cursor, so before the progress guard the loop
+    /// re-ran at the same token forever, pushing one diagnostic per pass until
+    /// the process had eaten the machine's memory. `kolom sema`, `kolom ast`
+    /// and `kolom চালাও` all parse before they do anything else, so a single
+    /// stray top-level `ধরি` hung every one of them.
+    #[test]
+    fn top_level_dhori_is_rejected_without_spinning() {
+        let (tokens, lex_errors) = kolom_lexer::lex("ধরি x = ৫\nঅ্যাপ {\n    লেখো(\"ক\")\n}\n");
+        assert!(lex_errors.is_empty(), "unexpected lex errors: {lex_errors:?}");
+        let (program, diags) = parse(tokens);
+        assert!(
+            diags.iter().any(|d| d.message.contains("শীর্ষ-স্তরে")),
+            "a top-level 'ধরি' must be reported: {diags:?}"
+        );
+        // Recovery stops at `অ্যাপ` rather than swallowing the file, so the
+        // declaration after the rejected statement still parses.
+        assert!(program.app.is_some(), "the 'অ্যাপ' after the junk must parse");
+    }
+
+    /// The shape that hung `kolom ast selfhost/compiler/main_সিমা.ক`: a type
+    /// position the parser cannot consume (`এস্ট.প্রোগ্রাম` — a module-qualified
+    /// type name has no `TypeExpr` form) derails the whole declaration, and the
+    /// next top-level token is a `ধরি`, which is where the loop above used to
+    /// stop making progress. Same spin, reached from a desync instead of from
+    /// the first token of the file.
+    #[test]
+    fn desync_before_a_top_level_dhori_still_terminates() {
+        let source = "ফাংশন f(এস্ট.প্রোগ্রাম prog) -> লেখা {\n    ধরি s = \"\"\n    রিটার্ন s\n}\n";
+        let (tokens, lex_errors) = kolom_lexer::lex(source);
+        assert!(lex_errors.is_empty(), "unexpected lex errors: {lex_errors:?}");
+        let (_program, diags) = parse(tokens);
+        assert!(!diags.is_empty(), "the desync must be reported");
+    }
+}
+

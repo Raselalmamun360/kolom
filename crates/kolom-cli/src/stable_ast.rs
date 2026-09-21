@@ -76,6 +76,17 @@ fn ty(out: &mut String, value: &TypeExpr) {
             for arg in args { ty(out, arg); }
             end(out, "type_generic");
         }
+        TypeExpr::Tuple(items) => {
+            begin(out, "type_tuple", None);
+            for item in items { ty(out, item); }
+            end(out, "type_tuple");
+        }
+        TypeExpr::Qualified(module, name) => {
+            begin(out, "type_qualified", Some(module.pos));
+            ident(out, module);
+            ident(out, name);
+            end(out, "type_qualified");
+        }
     }
 }
 
@@ -118,6 +129,11 @@ fn suffix(out: &mut String, value: &Suffix) {
             ident(out, id);
             end(out, "suffix_field");
         }
+        Suffix::TupleIndex(idx, pos) => {
+            begin(out, "suffix_tuple_index", Some(*pos));
+            record(out, "index", Some(*pos), &idx.to_string());
+            end(out, "suffix_tuple_index");
+        }
     }
 }
 
@@ -136,14 +152,14 @@ fn expr(out: &mut String, value: &Expr) {
         ExprKind::Assign(target, rhs) => { begin(out, "expr_assign", Some(value.pos)); lvalue(out, target); expr(out, rhs); end(out, "expr_assign"); }
         ExprKind::FieldAssign(base, field, rhs) => { begin(out, "expr_field_assign", Some(value.pos)); ident(out, base); ident(out, field); expr(out, rhs); end(out, "expr_field_assign"); }
         ExprKind::Match(value) => { begin(out, "expr_match", Some(value.pos)); expr(out, &value.scrutinee); for arm in &value.arms { pattern(out, &arm.pattern); expr(out, &arm.body); } end(out, "expr_match"); }
+        ExprKind::Tuple(items) => { begin(out, "expr_tuple", Some(value.pos)); for item in items { expr(out, item); } end(out, "expr_tuple"); }
+        ExprKind::Nested(b) => { begin(out, "expr_nested", Some(value.pos)); block(out, b); end(out, "expr_nested"); }
     }
 }
 
 fn lvalue(out: &mut String, value: &LValue) {
     begin(out, "lvalue", Some(value.base.pos));
-    ident(out, &value.base);
-    for item in &value.idx { expr(out, item); }
-    if let Some(field) = &value.field { ident(out, field); }
+    expr(out, &value.base);
     end(out, "lvalue");
 }
 
@@ -156,6 +172,23 @@ fn pattern(out: &mut String, value: &Pattern) {
             for bind in binds { ident(out, bind); }
             end(out, "pattern_variant");
         }
+        Pattern::Tuple(items, pos) => {
+            begin(out, "pattern_tuple", Some(*pos));
+            for item in items { pattern(out, item); }
+            end(out, "pattern_tuple");
+        }
+        Pattern::Qualified { module, variant, binds, pos } => {
+            begin(out, "pattern_qualified", Some(*pos));
+            ident(out, module);
+            ident(out, variant);
+            for bind in binds { ident(out, bind); }
+            end(out, "pattern_qualified");
+        }
+        Pattern::Literal(l, pos) => {
+            begin(out, "pattern_literal", Some(*pos));
+            lit(out, l);
+            end(out, "pattern_literal");
+        }
     }
 }
 
@@ -166,7 +199,7 @@ fn stmt(out: &mut String, value: &Stmt) {
         Stmt::If(v) => { begin(out, "stmt_if", Some(v.pos)); expr(out, &v.cond); block(out, &v.then); if let Some(e) = &v.els { match e { ElseBranch::If(i) => stmt(out, &Stmt::If((**i).clone())), ElseBranch::Block(b) => block(out, b) } } end(out, "stmt_if"); }
         Stmt::Loop(v) => { begin(out, "stmt_loop", Some(v.pos)); expr(out, &v.count); block(out, &v.body); end(out, "stmt_loop"); }
         Stmt::While(v) => { begin(out, "stmt_while", Some(v.pos)); expr(out, &v.cond); block(out, &v.body); end(out, "stmt_while"); }
-        Stmt::ForEach(v) => { begin(out, "stmt_foreach", Some(v.pos)); ident(out, &v.var); expr(out, &v.iter); block(out, &v.body); end(out, "stmt_foreach"); }
+        Stmt::ForEach(v) => { begin(out, "stmt_foreach", Some(v.pos)); pattern(out, &v.var); expr(out, &v.iter); block(out, &v.body); end(out, "stmt_foreach"); }
         Stmt::Return(v) => { begin(out, "stmt_return", Some(v.pos)); if let Some(e) = &v.value { expr(out, e); } end(out, "stmt_return"); }
         Stmt::Break(pos) => record(out, "stmt_break", Some(*pos), ""),
         Stmt::Continue(pos) => record(out, "stmt_continue", Some(*pos), ""),
@@ -175,6 +208,7 @@ fn stmt(out: &mut String, value: &Stmt) {
         Stmt::TryCatch(v) => { begin(out, "stmt_try", Some(v.err_var.pos)); block(out, &v.body); ident(out, &v.err_var); block(out, &v.handler); end(out, "stmt_try"); }
         Stmt::Widget(v) => { begin(out, "stmt_widget", Some(v.pos)); record(out, "widget_name", Some(v.pos), &v.kw); for e in &v.args { expr(out, e); } if let Some(b) = &v.body { block(out, b); } end(out, "stmt_widget"); }
         Stmt::Display(b) => { begin(out, "stmt_display", None); block(out, b); end(out, "stmt_display"); }
+        Stmt::Match(ms) => { begin(out, "stmt_match", Some(ms.pos)); expr(out, &ms.scrutinee); for arm in &ms.arms { pattern(out, &arm.pattern); block(out, &arm.body); } end(out, "stmt_match"); }
     }
 }
 

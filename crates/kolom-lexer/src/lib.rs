@@ -28,6 +28,7 @@ pub const KEYWORDS: &[&str] = &[
     "ফাঁকা",
     "এবং",
     "অথবা",
+    "বা",
     "না",
     "শেয়ার",
     // `ডিসপ্লে` opens a UI block and stays globally reserved — it is the
@@ -116,6 +117,7 @@ fn one_char_op(c: char) -> Option<&'static str> {
         '<' => Some("<"),
         '>' => Some(">"),
         ':' => Some(":"),
+        ';' => Some(";"),
         ',' => Some(","),
         '.' => Some("."),
         '(' => Some("("),

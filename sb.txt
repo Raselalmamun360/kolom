@@ -1,0 +1,191 @@
+548-                self.err(
+549-                    decl.name.pos,
+550-                    format!(
+551:                        "'{}' নিজেকেই ধারণ করছে ({}) — অসীম আকার। পুনরাবৃত্ত গঠনের জন্য 'শেয়ার {}' বা '{}[]' ব্যবহার করুন",
+552-                        start, path, start, start
+553-                    ),
+554-                );
+555-            }
+556-        }
+557-        for decl in &prog.enums {
+558-            let start = &decl.name.name;
+559-            let mut seen = std::collections::HashSet::new();
+560-            if let Some(path) = self.value_cycle_from(start, start, &mut seen) {
+561-                self.err(
+562-                    decl.name.pos,
+563-                    format!(
+564:                        "'{}' নিজেকেই ধারণ করছে ({}) — অসীম আকার। পুনরাবৃত্ত গঠনের জন্য 'শেয়ার {}' বা '{}[]' ব্যবহার করুন",
+565-                        start, path, start, start
+566-                    ),
+567-                );
+568-            }
+569-        }
+570-    }
+571-
+572-    /// The inline (by-value) members of a struct or এনাম type, as
+573-    /// (label, member_type) pairs — struct fields as-is, or synthesized
+574-    /// `variant#index` labels for each এনাম variant's payload slots. Lets
+575-    /// `value_cycle_from` walk either kind (and cross between them)
+576-    /// uniformly from just the bare type name.
+577-    fn inline_members(&self, type_name: &str) -> Option<Vec<(String, Ty)>> {
+578-        if let Some(fields) = self.structs.get(type_name) {
+--
+690-                        self.err(
+691-                            id.pos,
+692-                            format!(
+693:                                "'{}' {}টি টাইপ-প্যারামিটার নেয়, {}টি দেওয়া হয়েছে",
+694-                                id.name,
+695-                                bn_num(n as u32),
+696-                                bn_num(args.len() as u32)
+697-                            ),
+698-                        );
+699-                    }
+700-                    Some(_) => {}
+701-                    None => {
+702-                        self.err(
+703-                            id.pos,
+704-                            format!("'{}' কোনো জেনেরিক 'তথ্য'/'এনাম' নয়", id.name),
+705-                        );
+706-                    }
+707-                }
+--
+768-            if self.struct_names.contains(&e.name.name) {
+769-                self.err(
+770-                    e.name.pos,
+771:                    format!("'{}' নামে একটি 'তথ্য' আগেই আছে — এনামের আলাদা নাম দিন", e.name.name),
+772-                );
+773-            }
+774-            self.enum_names.insert(e.name.name.clone());
+775-            self.enum_type_params.insert(e.name.name.clone(), e.type_params.len());
+776-        }
+777-        // Pass 2: resolve field types now that all names are known. A
+778-        // generic তথ্য's own type parameters are in scope only while its
+779-        // fields are resolved (`resolve_type` erases them to `Ty::Unknown`)
+780-        // — see `type_params_in_scope`.
+781-        for s in &prog.structs {
+782-            self.type_params_in_scope = s.type_params.iter().map(|p| p.name.clone()).collect();
+783-            let fields: Vec<(String, Ty)> = s
+784-                .fields
+785-                .iter()
+--
+1502-                                    self.err(
+1503-                                        it.pos,
+1504-                                        format!(
+1505:                                            "অ্যারের সব এলিমেন্ট একই টাইপের হতে হবে — '{}' প্রত্যাশিত, '{}' পাওয়া গেছে",
+1506-                                            prev, t
+1507-                                        ),
+1508-                                    );
+1509-                                }
+1510-                            }
+1511-                        }
+1512-                    }
+1513-                    Ty::Arr(Box::new(elem.unwrap_or(Ty::Err)))
+1514-                }
+1515-            },
+1516-            ExprKind::Ident(id) => {
+1517-                if matches!(
+1518-                    id.name.as_str(),
+1519-                    "লেখো" | "দৈর্ঘ্য" | "কপি" | "শেয়ার_করো" | "মান" | "বসাও" | "লেখায়" | "সাজাও"
+--
+1541-                    self.err(
+1542-                        id.pos,
+1543-                        format!(
+1544:                            "'{}' একটি এনাম ভ্যারিয়েন্ট — মান বানাতে '{}()' লিখুন",
+1545-                            id.name, id.name
+1546-                        ),
+1547-                    );
+1548-                    return Some(Ty::Err);
+1549-                }
+1550-                // A local binding always shadows a same-named top-level
+1551-                // `ফাংশন`: indirect calls already follow that rule (see the
+1552-                // `ExprKind::Postfix` arm below), and bare references have to
+1553-                // agree. Otherwise `ধরি শুরু = ৩` inside a scan function that
+1554-                // also declares `ফাংশন শুরু(...)` typed as the *function*, so
+1555-                // passing `শুরু` to `লেখা.স্লাইস` was rejected as a
+1556-                // four-parameter function — a real bug the M4 self-hosted
+1557-                // dumper hit (`selfhost/compiler/লেক্সার.ক`'s `শুরু` local).
+1558-                let info = match self.lookup(&id.name) {
+--
+1880-                                            Ty::Unknown
+1881-                                        }
+1882-                                        _ => {
+1883:                                            self.err(*cpos, "এটি কলযোগ্য ফাংশন নয়");
+1884-                                            for a in args {
+1885-                                                let _ = self.expr(a);
+1886-                                            }
+1887-                                            Ty::Err
+1888-                                        }
+1889-                                    };
+1890-                                    continue;
+1891-                                }
+1892-                            };
+1893-                            // A local variable holding a function value
+1894-                            // shadows a same-named top-level ফাংশন — see
+1895-                            // `call_indirect`.
+1896-                            let indirect = self.lookup(&name).and_then(|b| match &b.ty {
+1897-                                Ty::Func(params, ret) => Some((params.clone(), (**ret).clone())),
+--
+2617-            self.err(
+2618-                pos,
+2619-                format!(
+2620:                    "'{}' {}টি প্যারামিটার নেয়, {}টি পেয়েছে",
+2621-                    label,
+2622-                    bn_num(params.len() as u32),
+2623-                    bn_num(args.len() as u32)
+2624-                ),
+2625-            );
+2626-            for a in args {
+2627-                let _ = self.expr(a);
+2628-            }
+2629-            return ret;
+2630-        }
+2631-        for (i, (pt, a)) in params.iter().zip(args.iter()).enumerate() {
+2632-            let at = self.expr(a).unwrap_or(Ty::Unknown);
+2633-            if !unify(pt, &at) {
+2634-                self.err(
+--
+2695-        self.err(
+2696-            pos,
+2697-            format!(
+2698:                "'গণিত.{}'-এর সব আর্গুমেন্ট একই টাইপের হতে হবে — সবগুলো 'সংখ্যা' অথবা সবগুলো 'দশমিক' ({} পাওয়া গেছে)",
+2699-                item,
+2700-                shown.join(", ")
+2701-            ),
+2702-        );
+2703-        Some(Ty::Err)
+2704-    }
+2705-
+2706-    /// `এলোমেলো_পছন্দ`/`এলোমেলো_মিশ্রণ` accept an array of ANY element
+2707-    /// type — unlike `সাজাও` (needs an ordering, restricted to
+2708-    /// সংখ্যা/দশমিক/লেখা), picking or shuffling doesn't care what the
+2709-    /// elements are. Intercepted here for the same reason as
+2710-    /// `check_math_overload`: genuinely type-parametric behaviour the
+2711-    /// ordinary fixed-type signature table can't express. Returns `None`
+2712-    /// for anything else, leaving it to the ordinary signature table.
+--
+2879-            if existing.is_const {
+2880-                self.err(
+2881-                    target.base.pos,
+2882:                    format!("ধ্রুবক '{}'-এ মান নির্ধারণ করা যাবে না", name),
+2883-                );
+2884-                return;
+2885-            }
+2886-            if !unify(&existing.ty, &rt) {
+2887-                self.err(
+2888-                    rhs.pos,
+2889-                    format!(
+2890:                        "'{}' একটি {}। এখানে {} নির্ধারণ করা যাবে না।",
+2891-                        name, existing.ty, rt
+2892-                    ),
+2893-                );
+2894-                return;
+2895-            }
+2896-            self.try_move_src(rhs, &name);
+2897-            if let Some(b) = self.lookup_mut(&name) {
+2898-                b.moved = false;
+2899-                b.moved_by.clear();
+2900-            }
+2901-        } else {
+2902-            let base_ty = {
+2903-                let info = match self.lookup(&target.base.name) {
+2904-                    Some(b) => Some((b.ty.clone(), b.moved, b.moved_by.clone())),
