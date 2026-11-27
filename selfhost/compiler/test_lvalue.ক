@@ -1,0 +1,9 @@
+// Test complex lvalue support
+ইম্পোর্ট লেখা
+
+অ্যাপ {
+    ধরি arr = [১, ২, ৩]
+    arr[০] = ১০
+    লেখো("Array: " + লেখায়(arr[০]))
+    লেখো("Array length: " + লেখায়(দৈর্ঘ্য(arr)))
+}

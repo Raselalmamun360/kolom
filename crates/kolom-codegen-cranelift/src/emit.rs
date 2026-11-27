@@ -41,6 +41,7 @@ enum CVal {
     Txt(Value),
     Arr(Value, Box<Ty>),
     Struct(Value, String),
+    Enum(Value, String),
     Shared(Value, Box<Ty>),
     Map(Value, Box<Ty>, Box<Ty>),
     Void,
@@ -48,7 +49,7 @@ enum CVal {
 
 fn cval_value(v: &CVal) -> Value {
     match v {
-        CVal::Num(x) | CVal::Dec(x) | CVal::Bool(x) | CVal::Txt(x) | CVal::Arr(x, _) | CVal::Shared(x, _) | CVal::Struct(x, _) | CVal::Map(x, _, _) => *x,
+        CVal::Num(x) | CVal::Dec(x) | CVal::Bool(x) | CVal::Txt(x) | CVal::Arr(x, _) | CVal::Shared(x, _) | CVal::Struct(x, _) | CVal::Enum(x, _) | CVal::Map(x, _, _) => *x,
         CVal::Void => panic!("internal: void has no value"),
     }
 }
@@ -62,13 +63,14 @@ fn cval_ty(v: &CVal) -> Ty {
         CVal::Arr(_, t) => Ty::Arr(t.clone()),
         CVal::Shared(_, t) => Ty::Shared(t.clone()),
         CVal::Struct(_, n) => Ty::Struct(n.clone()),
+        CVal::Enum(_, n) => Ty::Enum(n.clone()),
         CVal::Map(_, k, v) => Ty::Map(k.clone(), v.clone()),
         CVal::Void => Ty::Null,
     }
 }
 
 fn is_owning(ty: &Ty) -> bool {
-    matches!(ty, Ty::Txt | Ty::Arr(_) | Ty::Shared(_) | Ty::Struct(_) | Ty::Map(_, _))
+    matches!(ty, Ty::Txt | Ty::Arr(_) | Ty::Shared(_) | Ty::Struct(_) | Ty::Enum(_) | Ty::Map(_, _))
 }
 
 /// Runtime entry points that can report a failure — the complete set of
@@ -367,7 +369,7 @@ impl Gen {
     fn clif_types(&self, ty: &Ty) -> Result<Vec<ClifType>, String> {
         Ok(match ty {
             Ty::Null => vec![],
-            Ty::Num | Ty::Dec | Ty::Bool | Ty::Txt | Ty::Arr(_) | Ty::Shared(_) | Ty::Struct(_) | Ty::Map(_, _) => vec![self.clif_ty_of(ty)],
+            Ty::Num | Ty::Dec | Ty::Bool | Ty::Txt | Ty::Arr(_) | Ty::Shared(_) | Ty::Struct(_) | Ty::Enum(_) | Ty::Map(_, _) => vec![self.clif_ty_of(ty)],
             other => return Err(format!("M3 codegen: টাইপ '{}' এখনো সমর্থিত নয়", other)),
         })
     }
@@ -394,6 +396,7 @@ impl Gen {
             Ty::Arr(inner) => CVal::Arr(v, inner.clone()),
             Ty::Shared(inner) => CVal::Shared(v, inner.clone()),
             Ty::Struct(name) => CVal::Struct(v, name.clone()),
+            Ty::Enum(name) => CVal::Enum(v, name.clone()),
             Ty::Map(k, val) => CVal::Map(v, k.clone(), val.clone()),
             _ => unreachable!("M3 codegen: unsupported wrapped type"),
         }
@@ -1038,7 +1041,7 @@ impl Gen {
                 let f = self.module.declare_func_in_func(self.print_text, b.func);
                 b.ins().call(f, &[txt]);
             }
-            v @ (CVal::Arr(..) | CVal::Struct(..) | CVal::Map(..)) => {
+            v @ (CVal::Arr(..) | CVal::Struct(..) | CVal::Enum(..) | CVal::Map(..)) => {
                 let txt = self.lower_to_display_text(b, v)?;
                 let f = self.module.declare_func_in_func(self.print_text, b.func);
                 b.ins().call(f, &[txt]);
@@ -1083,6 +1086,7 @@ impl Gen {
                 self.lower_to_display_text(b, inner)?
             }
             CVal::Struct(ptr, name) => self.lower_struct_display_text(b, ptr, &name)?,
+            CVal::Enum(ptr, _) => ptr,
             CVal::Arr(ptr, elem_ty) => self.lower_arr_display_text(b, ptr, &elem_ty)?,
             CVal::Map(ptr, key_ty, val_ty) => self.lower_map_display_text(b, ptr, &key_ty, &val_ty)?,
             CVal::Void => return Err("M3 codegen: ফাঁকা মান প্রিন্ট করা যায় না".into()),

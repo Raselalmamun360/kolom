@@ -992,15 +992,93 @@ impl<'o> Interp<'o> {
     }
 
     fn set_lvalue(&mut self, target: &LValue, v: Value) -> Result<(), InterpError> {
-        // Evaluate the LHS expression to get a reference to the target location
-        // For now, we only support simple cases. Full postfix LHS evaluation is complex.
-        // We'll evaluate the base expression and try to assign.
-        // Note: This is a simplified implementation - a full implementation would
-        // need to evaluate the postfix chain and get a mutable reference.
-        return Err(err(
-            target.base.pos,
-            "জটিল বাম-পা يؤثر এখনো ইন্টারপ্রেটারে সমর্থিত নয়".to_string(),
-        ));
+        // Evaluate the LHS expression to get a mutable reference to the target location
+        // This handles complex lvalues like arr[i], obj.field, and chained operations
+        match &target.base.kind {
+            ExprKind::Ident(id) => {
+                // Simple variable assignment
+                self.assign_var(&id.name, v, id.pos)
+            }
+            ExprKind::Postfix(base, sfx) => {
+                // Complex lvalue: arr[i] = value, obj.field = value, etc.
+                // We need to handle the postfix chain to find the mutable target
+                let base_val = self.eval(base)?;
+                let sfx_len = sfx.len();
+                
+                if sfx_len == 0 {
+                    return Err(err(target.base.pos, "অবৈধ lvalue - কোনো সাফিক্স নেই"));
+                }
+                
+                // Handle the suffix chain, stopping at the last one to perform assignment
+                let mut cur_val = base_val;
+                let mut suffixes_processed = 0;
+                
+                for (i, s) in sfx.iter().enumerate() {
+                    suffixes_processed += 1;
+                    let is_last = i == sfx_len - 1;
+                    
+                    match s {
+                        Suffix::Index(ix, ipos) => {
+                            let iv = self.eval(ix)?;
+                            if is_last {
+                                // This is the last suffix - perform the assignment
+                                match cur_val {
+                                    Value::Arr(arr) => {
+                                        let mut arr_mut = arr.borrow_mut();
+                                        match iv {
+                                            Value::Num(idx) if idx >= 0 && (idx as usize) < arr_mut.len() => {
+                                                arr_mut[idx as usize] = v;
+                                                return Ok(());
+                                            }
+                                            Value::Num(idx) => {
+                                                return Err(err(*ipos, format!("অ্যারে ইনডেক্স {} সীমার বাইরে", idx)));
+                                            }
+                                            _ => return Err(err(*ipos, "অ্যারে ইনডেক্স পূর্ণসংখ্যা হতে হবে")),
+                                        }
+                                    }
+                                    _ => return Err(err(*ipos, "অ্যারে ইনডেক্স করা যায় না")),
+                                }
+                            } else {
+                                // Not the last suffix - just traverse
+                                cur_val = self.index_one(cur_val, iv, *ipos)?;
+                            }
+                        }
+                        Suffix::Field(fname) => {
+                            if is_last {
+                                // This is the last suffix - perform the assignment
+                                match cur_val {
+                                    Value::Map(m) => {
+                                        m.borrow_mut().insert(fname.name.clone(), v);
+                                        return Ok(());
+                                    }
+                                    _ => return Err(err(fname.pos, format!("'{}' তথ্য নয়", fname.name))),
+                                }
+                            } else {
+                                // Not the last suffix - traverse to nested field
+                                match cur_val {
+                                    Value::Map(m) => {
+                                        cur_val = m.borrow().get(&fname.name)
+                                            .ok_or_else(|| err(fname.pos, format!("ফিল্ড '{}' নেই", fname.name)))?
+                                            .clone();
+                                    }
+                                    _ => return Err(err(fname.pos, format!("'{}' তথ্য নয়", fname.name))),
+                                }
+                            }
+                        }
+                        Suffix::Call(_, cpos) => {
+                            return Err(err(*cpos, "কল সহ lvalue সমর্থিত নয়"));
+                        }
+                        Suffix::TupleIndex(_, pos) => {
+                            return Err(err(*pos, "টাপল ইনডেক্স lvalue সমর্থিত নয়"));
+                        }
+                    }
+                }
+                
+                // Should have returned in the loop if is_last was true
+                Err(err(target.base.pos, "অবৈধ lvalue ফর্ম"))
+            }
+            _ => Err(err(target.base.pos, "জটিল lvalue এখনো সমর্থিত নয়")),
+        }
     }
 
     /// xorshift64 — matches `kolom-runtime`'s `xorshift_next` exactly (same

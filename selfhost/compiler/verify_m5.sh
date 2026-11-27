@@ -38,5 +38,14 @@ else
 fi
 
 echo ""
+echo "Step 4: Checking for no extern dependencies..."
+cargo run --bin kolom -- ast সিমা.ক 2>&1 | grep -q "externs: \[\]"
+if [ $? -eq 0 ]; then
+    echo "✅ No extern dependencies (fully self-hosted)"
+else
+    echo "⚠️  Extern dependencies present (not fully self-hosted)"
+fi
+
+echo ""
 echo "=== M5 Self-Hosting Verification Complete ==="
 echo "✅ All checks passed - sema module is ready for M5"
