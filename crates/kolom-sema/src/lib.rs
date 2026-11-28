@@ -3120,13 +3120,16 @@ None => {
         
         // For now, just unify the types - full lvalue checking would require more analysis
         if !unify(&lhs_ty, &rt) {
-            self.err(
-                rhs.pos,
-                format!(
+            let message = match &target.base.kind {
+                ExprKind::Ident(id) => {
+                    format!("'{}' একটি {}। এখানে {} নির্ধারণ করা যাবে না।", id.name, lhs_ty, rt)
+                }
+                _ => format!(
                     "নির্ধারণ টাইপ অমিল — '{}' প্রত্যাশিত, '{}' পাওয়া গেছে",
                     lhs_ty, rt
                 ),
-            );
+            };
+            self.err(rhs.pos, message);
         }
         // TODO: Check if LHS is actually assignable (not a const, not a temporary, etc.)
     }

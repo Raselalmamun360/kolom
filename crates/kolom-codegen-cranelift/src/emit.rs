@@ -1548,8 +1548,48 @@ impl Gen {
                 "'মিলাও' এখনো নেটিভ কম্পাইলে (কলম বিল্ড) সমর্থিত নয় — আপাতত 'কলম চালাও' ব্যবহার করুন".into(),
             ),
             ExprKind::Tuple(items) => self.lower_tuple_lit(b, items, env),
-            ExprKind::Nested(_) => Err("ব্লক এক্সপ্রেশন এখনো নেটিভ কম্পাইলে সমর্থিত নয়".into()),
+            ExprKind::Nested(block) => self.lower_nested_block(b, block, env),
         }
+    }
+
+    fn lower_nested_block(&mut self, b: &mut FunctionBuilder, block: &Block, env: &mut Env) -> Result<CVal, String> {
+        env.push();
+        let mut loops = Vec::new();
+        let mut value = CVal::Void;
+        let mut terminated = false;
+        for (index, stmt) in block.stmts.iter().enumerate() {
+            match stmt {
+                Stmt::Expr(expr) if index + 1 == block.stmts.len() => {
+                    value = self.lower_expr_for_binding(b, expr, env)?;
+                }
+                Stmt::Expr(expr) => {
+                    let discarded = self.lower_expr_for_binding(b, expr, env)?;
+                    let ty = cval_ty(&discarded);
+                    if is_owning(&ty) {
+                        self.emit_decref(b, &ty, cval_value(&discarded))?;
+                    }
+                }
+                Stmt::Return(ret) => {
+                    value = match &ret.value {
+                        Some(expr) => self.lower_expr_for_binding(b, expr, env)?,
+                        None => CVal::Void,
+                    };
+                    break;
+                }
+                _ => {
+                    if self.lower_stmt(b, stmt, env, &mut loops)? {
+                        terminated = true;
+                        break;
+                    }
+                }
+            }
+        }
+        let scope = env.pop_scope();
+        if terminated {
+            return Err("ব্লক এক্সপ্রেশনের ভেতরে বাইরের কন্ট্রোল-ফ্লো সমর্থিত নয়".into());
+        }
+        self.decref_scope(b, &scope)?;
+        Ok(value)
     }
 
     fn lower_assign(&mut self, b: &mut FunctionBuilder, lv: &LValue, rhs: &Expr, env: &mut Env) -> Result<CVal, String> {

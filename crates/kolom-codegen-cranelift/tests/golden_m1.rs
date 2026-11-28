@@ -53,3 +53,8 @@ fn golden_05_strings() {
 fn golden_06_escapes() {
     assert_matches_reference("06_escapes");
 }
+
+#[test]
+fn golden_71_block_expr() {
+    assert_matches_reference("71_block_expr");
+}

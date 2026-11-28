@@ -320,6 +320,44 @@ impl<'o> Interp<'o> {
         Ok(CF::Normal)
     }
 
+    fn eval_block_expr(&mut self, b: &Block) -> Result<Value, InterpError> {
+        self.scopes.push(Scope::new());
+        let result = (|| {
+            let mut value = Value::Null;
+            for (index, st) in b.stmts.iter().enumerate() {
+                let cf = if index + 1 == b.stmts.len() {
+                    if let Stmt::Expr(expr) = st {
+                        value = self.eval(expr)?;
+                        CF::Normal
+                    } else {
+                        self.exec_stmt(st)?
+                    }
+                } else {
+                    self.exec_stmt(st)?
+                };
+                match cf {
+                    CF::Normal => {}
+                    CF::Ret(v) => return Ok(v),
+                    CF::Break => {
+                        return Err(err(
+                            Pos { line: 0, col: 0 },
+                            "'ব্রেক' এক্সপ্রেশনের বাইরে ব্যবহার করা যাবে না",
+                        ))
+                    }
+                    CF::Continue => {
+                        return Err(err(
+                            Pos { line: 0, col: 0 },
+                            "'চালু_রাখো' এক্সপ্রেশনের বাইরে ব্যবহার করা যাবে না",
+                        ))
+                    }
+                }
+            }
+            Ok(value)
+        })();
+        self.scopes.pop();
+        result
+    }
+
     fn exec_stmt(&mut self, s: &Stmt) -> Result<CF, InterpError> {
         match s {
             Stmt::Var(v) => {
@@ -739,9 +777,7 @@ impl<'o> Interp<'o> {
                                     })?
                                 }
                             };
-                            // Handle built-in method calls on Map, Array, Option, etc.
-                            // These are accessed as `.method(args)` on the value
-                            val = Some(self.call_builtin_method(cur, &fname.name, fname.pos)?);
+                            val = Some(self.field_or_method(cur, fname)?);
                         }
                         Suffix::TupleIndex(idx, pos) => {
                             let cur = match val.take() {
@@ -789,15 +825,7 @@ impl<'o> Interp<'o> {
                 }
                 Ok(Value::Tuple(Rc::new(RefCell::new(vals))))
             }
-            ExprKind::Nested(block) => {
-                match self.exec_block(block) {
-                    Ok(CF::Ret(v)) => Ok(v),
-                    Ok(CF::Normal) => Ok(Value::Null),
-                    Ok(CF::Break) => Err(err(Pos { line: 0, col: 0 }, "'ব্রেক' এক্সপ্রেশনের বাইরে ব্যবহার করা যাবে না")),
-                    Ok(CF::Continue) => Err(err(Pos { line: 0, col: 0 }, "'চালু_রাখো' এক্সপ্রেশনের বাইরে ব্যবহার করা যাবে না")),
-                    Err(e) => Err(e),
-                }
-            }
+            ExprKind::Nested(block) => self.eval_block_expr(block),
         }
     }
 
@@ -992,92 +1020,118 @@ impl<'o> Interp<'o> {
     }
 
     fn set_lvalue(&mut self, target: &LValue, v: Value) -> Result<(), InterpError> {
-        // Evaluate the LHS expression to get a mutable reference to the target location
-        // This handles complex lvalues like arr[i], obj.field, and chained operations
         match &target.base.kind {
             ExprKind::Ident(id) => {
-                // Simple variable assignment
                 self.assign_var(&id.name, v, id.pos)
             }
-            ExprKind::Postfix(base, sfx) => {
-                // Complex lvalue: arr[i] = value, obj.field = value, etc.
-                // We need to handle the postfix chain to find the mutable target
-                let base_val = self.eval(base)?;
-                let sfx_len = sfx.len();
-                
-                if sfx_len == 0 {
-                    return Err(err(target.base.pos, "অবৈধ lvalue - কোনো সাফিক্স নেই"));
+            ExprKind::Qualified { module, name } => match self.lookup(&module.name) {
+                Some(Value::Map(fields)) => {
+                    fields.borrow_mut().insert(name.name.clone(), v);
+                    Ok(())
                 }
-                
-                // Handle the suffix chain, stopping at the last one to perform assignment
-                let mut cur_val = base_val;
-                let mut suffixes_processed = 0;
-                
-                for (i, s) in sfx.iter().enumerate() {
-                    suffixes_processed += 1;
-                    let is_last = i == sfx_len - 1;
-                    
-                    match s {
-                        Suffix::Index(ix, ipos) => {
-                            let iv = self.eval(ix)?;
-                            if is_last {
-                                // This is the last suffix - perform the assignment
-                                match cur_val {
-                                    Value::Arr(arr) => {
-                                        let mut arr_mut = arr.borrow_mut();
-                                        match iv {
-                                            Value::Num(idx) if idx >= 0 && (idx as usize) < arr_mut.len() => {
-                                                arr_mut[idx as usize] = v;
-                                                return Ok(());
-                                            }
-                                            Value::Num(idx) => {
-                                                return Err(err(*ipos, format!("অ্যারে ইনডেক্স {} সীমার বাইরে", idx)));
-                                            }
-                                            _ => return Err(err(*ipos, "অ্যারে ইনডেক্স পূর্ণসংখ্যা হতে হবে")),
-                                        }
-                                    }
-                                    _ => return Err(err(*ipos, "অ্যারে ইনডেক্স করা যায় না")),
-                                }
-                            } else {
-                                // Not the last suffix - just traverse
-                                cur_val = self.index_one(cur_val, iv, *ipos)?;
+                Some(_) => Err(err(module.pos, format!("'{}' তথ্য নয়", module.name))),
+                None => Err(err(module.pos, format!("অঘোষিত ভ্যারিয়েবল '{}'", module.name))),
+            },
+            ExprKind::Postfix(base, suffixes) => {
+                let (last, prefix) = suffixes
+                    .split_last()
+                    .ok_or_else(|| err(target.base.pos, "অবৈধ lvalue - কোনো সাফিক্স নেই"))?;
+                let mut current = self.eval(base)?;
+                for suffix in prefix {
+                    current = match suffix {
+                        Suffix::Index(index, pos) => {
+                            let index = self.eval(index)?;
+                            self.index_one(current, index, *pos)?
+                        }
+                        Suffix::Field(field) => self.field_or_method(current, field)?,
+                        Suffix::TupleIndex(index, pos) => match current {
+                            Value::Tuple(items) => items
+                                .borrow()
+                                .get(*index as usize)
+                                .cloned()
+                                .ok_or_else(|| err(*pos, format!("টাপল ইন্ডেক্স {} বাইরে", index)))?,
+                            other => {
+                                return Err(err(
+                                    *pos,
+                                    format!("'{}' টাইপের উপর টাপল ইন্ডেক্স অ্যাক্সেস করা যায় না", other),
+                                ))
                             }
-                        }
-                        Suffix::Field(fname) => {
-                            if is_last {
-                                // This is the last suffix - perform the assignment
-                                match cur_val {
-                                    Value::Map(m) => {
-                                        m.borrow_mut().insert(fname.name.clone(), v);
-                                        return Ok(());
-                                    }
-                                    _ => return Err(err(fname.pos, format!("'{}' তথ্য নয়", fname.name))),
-                                }
-                            } else {
-                                // Not the last suffix - traverse to nested field
-                                match cur_val {
-                                    Value::Map(m) => {
-                                        cur_val = m.borrow().get(&fname.name)
-                                            .ok_or_else(|| err(fname.pos, format!("ফিল্ড '{}' নেই", fname.name)))?
-                                            .clone();
-                                    }
-                                    _ => return Err(err(fname.pos, format!("'{}' তথ্য নয়", fname.name))),
-                                }
+                        },
+                        Suffix::Call(args, pos) => match current {
+                            Value::Func(function) => {
+                                let label = function.name.name.clone();
+                                self.call_func_decl(&function, &label, *pos, args)?
                             }
-                        }
-                        Suffix::Call(_, cpos) => {
-                            return Err(err(*cpos, "কল সহ lvalue সমর্থিত নয়"));
-                        }
-                        Suffix::TupleIndex(_, pos) => {
-                            return Err(err(*pos, "টাপল ইনডেক্স lvalue সমর্থিত নয়"));
+                            Value::BuiltinMethod(receiver, method) => {
+                                self.call_builtin_method_impl(receiver, &method, args, *pos)?
+                            }
+                            _ => return Err(err(*pos, "এটি কলযোগ্য ফাংশন নয়")),
+                        },
+                    };
+                }
+
+                match last {
+                    Suffix::Index(index, pos) => {
+                        let index = self.eval(index)?;
+                        match current {
+                            Value::Arr(items) => {
+                                let index = match index {
+                                    Value::Num(index) => usize::try_from(index).ok(),
+                                    _ => return Err(err(*pos, "অ্যারে ইনডেক্স পূর্ণসংখ্যা হতে হবে")),
+                                }
+                                .filter(|index| *index < items.borrow().len())
+                                .ok_or_else(|| err(*pos, "অ্যারে ইনডেক্স সীমার বাইরে"))?;
+                                items.borrow_mut()[index] = v;
+                                Ok(())
+                            }
+                            Value::Map(entries) => {
+                                let key = match index {
+                                    Value::Txt(key) => key,
+                                    Value::Num(key) => key.to_string(),
+                                    _ => return Err(err(*pos, "ম্যাপ key হতে হবে 'লেখা' বা 'সংখ্যা'")),
+                                };
+                                entries.borrow_mut().insert(key, v);
+                                Ok(())
+                            }
+                            _ => Err(err(*pos, "শুধু অ্যারে বা ম্যাপ ইনডেক্স করে নির্ধারণ করা যায়")),
                         }
                     }
+                    Suffix::Field(field) => match current {
+                        Value::Map(fields) => {
+                            fields.borrow_mut().insert(field.name.clone(), v);
+                            Ok(())
+                        }
+                        _ => Err(err(field.pos, format!("'{}' তথ্য নয়", field.name))),
+                    },
+                    Suffix::TupleIndex(index, pos) => match current {
+                        Value::Tuple(items) => {
+                            let mut items = items.borrow_mut();
+                            let target = items.get_mut(*index as usize).ok_or_else(|| {
+                                err(*pos, format!("টাপল ইন্ডেক্স {} বাইরে", index))
+                            })?;
+                            *target = v;
+                            Ok(())
+                        }
+                        other => Err(err(
+                            *pos,
+                            format!("'{}' টাইপের উপর টাপল ইন্ডেক্স অ্যাক্সেস করা যায় না", other),
+                        )),
+                    },
+                    Suffix::Call(_, pos) => Err(err(*pos, "কলের ফল নির্ধারণযোগ্য নয়")),
                 }
-                
-                // Should have returned in the loop if is_last was true
-                Err(err(target.base.pos, "অবৈধ lvalue ফর্ম"))
             }
             _ => Err(err(target.base.pos, "জটিল lvalue এখনো সমর্থিত নয়")),
+        }
+    }
+
+    fn field_or_method(&mut self, base: Value, field: &Ident) -> Result<Value, InterpError> {
+        let value = match &base {
+            Value::Map(fields) => fields.borrow().get(&field.name).cloned(),
+            _ => None,
+        };
+        match value {
+            Some(value) => Ok(value),
+            None => self.call_builtin_method(base, &field.name, field.pos),
         }
     }
 

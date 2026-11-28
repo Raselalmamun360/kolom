@@ -15,9 +15,10 @@
 ## Additional native codegen gap (complete)
 - [x] Support assignments to struct fields, array/map indices, and chained writable paths.
 
-## Stage 3: Nested block expressions (next)
-- Already partially handled via ExprKind::Nested
-- Ensure all block-as-expression cases work
+## Stage 3: Nested block expressions (complete)
+- [x] Parse standalone `{ ... }` block expressions.
+- [x] Yield the final expression's value in the interpreter and native codegen.
+- [x] Preserve scope cleanup and owning values returned from nested blocks.
 
 ## Stage 4: Char type (done)
 - Ty::Ch, CVal::Ch added
@@ -27,4 +28,4 @@
 - Build selfhost/compiler/main.ক natively
 - Run and verify output matches interpreter
 
-## Current blocker: Stage 3 — nested block expressions
+## Current focus: Stage 5 — full build verification

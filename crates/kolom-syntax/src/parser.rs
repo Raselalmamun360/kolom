@@ -898,7 +898,7 @@ impl P {
             | Some(TokenKind::Str(_))
             | Some(TokenKind::Chr(_)) => true,
             Some(TokenKind::Kw(k)) => matches!(*k, "সত্য" | "মিথ্যা" | "ফাঁকা" | "না" | "মিলাও"),
-            Some(TokenKind::Op(o)) => matches!(*o, "(" | "[" | "-"),
+            Some(TokenKind::Op(o)) => matches!(*o, "(" | "[" | "{" | "-"),
             _ => false,
         }
     }
@@ -1210,6 +1210,10 @@ impl P {
                     pos,
                 }
             }
+            Some(TokenKind::Op("{")) => Expr {
+                kind: ExprKind::Nested(self.parse_block()),
+                pos,
+            },
             Some(TokenKind::Op("(")) => {
                 self.bump();
                 // Check for tuple literal: (e1, e2, ...) or (e1,)
@@ -1296,15 +1300,16 @@ impl P {
             if !self.expect_op("=>") {
                 break;
             }
-            let body = self.parse_arm_body();
-            let body_pos = match &pattern {
-                Pattern::Wildcard(p) => *p,
-                Pattern::Variant { pos, .. } => *pos,
-                Pattern::Tuple(_, p) => *p,
-                Pattern::Qualified { pos, .. } => *pos,
-                Pattern::Literal(_, p) => *p,
+            let body = if self.at_op("{") {
+                let body_pos = self.pos();
+                Expr {
+                    kind: ExprKind::Nested(self.parse_block()),
+                    pos: body_pos,
+                }
+            } else {
+                self.parse_expr()
             };
-            arms.push(MatchArm { pattern, body: Expr { kind: ExprKind::Nested(body), pos: body_pos } });
+            arms.push(MatchArm { pattern, body });
             if !self.eat_op(",") {
                 self.skip_nl();
                 if self.at_op("}") {
@@ -1731,19 +1736,16 @@ mod top_level_recovery_tests {
         assert!(program.app.is_some(), "the 'অ্যাপ' after the junk must parse");
     }
 
-    /// The shape that hung `kolom ast selfhost/compiler/main_সিমা.ক`: a type
-    /// position the parser cannot consume (`এস্ট.প্রোগ্রাম` — a module-qualified
-    /// type name has no `TypeExpr` form) derails the whole declaration, and the
-    /// next top-level token is a `ধরি`, which is where the loop above used to
-    /// stop making progress. Same spin, reached from a desync instead of from
-    /// the first token of the file.
+    /// A malformed generic type followed by a top-level `ধরি` must report the
+    /// syntax error and still recover far enough to parse the later `অ্যাপ`.
     #[test]
     fn desync_before_a_top_level_dhori_still_terminates() {
-        let source = "ফাংশন f(এস্ট.প্রোগ্রাম prog) -> লেখা {\n    ধরি s = \"\"\n    রিটার্ন s\n}\n";
+        let source = "ফাংশন f(এস্ট.প্রোগ্রাম<লেখা prog) -> লেখা {\n    ধরি s = \"\"\n    রিটার্ন s\n}\nধরি orphan = ১\nঅ্যাপ {\n}\n";
         let (tokens, lex_errors) = kolom_lexer::lex(source);
         assert!(lex_errors.is_empty(), "unexpected lex errors: {lex_errors:?}");
-        let (_program, diags) = parse(tokens);
-        assert!(!diags.is_empty(), "the desync must be reported");
+        let (program, diags) = parse(tokens);
+        assert!(!diags.is_empty(), "the syntax errors must be reported");
+        assert!(program.app.is_some(), "the 'অ্যাপ' after the malformed declarations must parse");
     }
 }
 
