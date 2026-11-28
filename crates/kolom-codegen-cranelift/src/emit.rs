@@ -26,7 +26,7 @@ use cranelift_codegen::settings::{self, Configurable};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module};
 use cranelift_object::{ObjectBuilder, ObjectModule};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use kolom_sema::Ty;
 use kolom_syntax::ast::*;
@@ -36,6 +36,7 @@ enum CVal {
     Num(Value),
     Dec(Value),
     Bool(Value),
+    Ch(Value),
     Txt(Value),
     Arr(Value, Box<Ty>),
     Tuple(Value, Vec<Ty>),
@@ -48,7 +49,7 @@ enum CVal {
 
 fn cval_value(v: &CVal) -> Value {
     match v {
-        CVal::Num(x) | CVal::Dec(x) | CVal::Bool(x) | CVal::Txt(x) | CVal::Arr(x, _) | CVal::Tuple(x, _) | CVal::Shared(x, _) | CVal::Struct(x, _) | CVal::Enum(x, _) | CVal::Map(x, _, _) => *x,
+        CVal::Num(x) | CVal::Dec(x) | CVal::Bool(x) | CVal::Ch(x) | CVal::Txt(x) | CVal::Arr(x, _) | CVal::Tuple(x, _) | CVal::Shared(x, _) | CVal::Struct(x, _) | CVal::Enum(x, _) | CVal::Map(x, _, _) => *x,
         CVal::Void => panic!("internal: void has no value"),
     }
 }
@@ -58,6 +59,7 @@ fn cval_ty(v: &CVal) -> Ty {
         CVal::Num(_) => Ty::Num,
         CVal::Dec(_) => Ty::Dec,
         CVal::Bool(_) => Ty::Bool,
+        CVal::Ch(_) => Ty::Ch,
         CVal::Txt(_) => Ty::Txt,
         CVal::Arr(_, t) => Ty::Arr(t.clone()),
         CVal::Tuple(_, items) => Ty::Tuple(items.clone()),
@@ -89,6 +91,9 @@ fn is_access_suffix(suffix: &Suffix) -> bool {
 /// would return the failed call's placeholder before any statement boundary
 /// arrived, and `যদি (ফাইল.পড়ো(পথ) == "ক")` would branch on it.
 const FALLIBLE_RT: &[&str] = &[
+    "kl_char_from_num",
+    "kl_char_to_text",
+    "kl_str_char_at",
     "kl_io_write_file",
     "kl_io_append_file",
     "kl_io_read_file",
@@ -107,6 +112,7 @@ const FALLIBLE_RT: &[&str] = &[
     "kl_net_send",
     "kl_net_recv",
     "kl_fail_div_zero",
+    "kl_match_fail",
     "kl_mat_vec_add",
     "kl_mat_vec_sub",
     "kl_mat_dot",
@@ -170,6 +176,21 @@ struct StructLayout {
     full_decref_id: FuncId,
 }
 
+#[derive(Clone)]
+struct EnumVariantLayout {
+    name: String,
+    tag: i64,
+    payload: Vec<Ty>,
+}
+
+#[derive(Clone)]
+struct EnumLayout {
+    variants: Vec<EnumVariantLayout>,
+    max_payload: usize,
+    drop_id: FuncId,
+    full_decref_id: FuncId,
+}
+
 struct LoopCtx {
     continue_block: cranelift_codegen::ir::Block,
     break_block: cranelift_codegen::ir::Block,
@@ -177,6 +198,11 @@ struct LoopCtx {
     /// may jump out of `চেষ্টা` blocks opened inside the loop, and each of
     /// those has to be closed on the way out — see `unwind_tries`.
     try_depth: usize,
+}
+
+enum ArrayLocation {
+    Local(Variable),
+    Slot(Value),
 }
 
 struct Env {
@@ -206,7 +232,7 @@ impl Env {
     }
 }
 
-fn resolve_type(te: &TypeExpr) -> Ty {
+fn resolve_type(te: &TypeExpr, enum_names: &HashSet<String>) -> Ty {
     match te {
         TypeExpr::Named(id) => match id.name.as_str() {
             "সংখ্যা" => Ty::Num,
@@ -215,11 +241,12 @@ fn resolve_type(te: &TypeExpr) -> Ty {
             "বুলিয়ান" => Ty::Bool,
             "অক্ষর" => Ty::Ch,
             "ফাঁকা" => Ty::Null,
+            other if enum_names.contains(other) => Ty::Enum(other.to_string()),
             other => Ty::Struct(other.to_string()),
         },
-        TypeExpr::Array(inner) => Ty::Arr(Box::new(resolve_type(inner))),
-        TypeExpr::Shared(inner) => Ty::Shared(Box::new(resolve_type(inner))),
-        TypeExpr::Map(k, v) => Ty::Map(Box::new(resolve_type(k)), Box::new(resolve_type(v))),
+        TypeExpr::Array(inner) => Ty::Arr(Box::new(resolve_type(inner, enum_names))),
+        TypeExpr::Shared(inner) => Ty::Shared(Box::new(resolve_type(inner, enum_names))),
+        TypeExpr::Map(k, v) => Ty::Map(Box::new(resolve_type(k, enum_names)), Box::new(resolve_type(v, enum_names))),
         // First-class function values are interpreter-only for now (see
         // kolom-interp's `Value::Func`) — a program that reaches this type
         // in native codegen fails gracefully at the point of use (`ধরি f =
@@ -228,8 +255,8 @@ fn resolve_type(te: &TypeExpr) -> Ty {
         // ভ্যারিয়েবল") rather than here; this arm exists only so the match
         // stays exhaustive.
         TypeExpr::Func(params, ret) => Ty::Func(
-            params.iter().map(resolve_type).collect(),
-            Box::new(resolve_type(ret)),
+            params.iter().map(|param| resolve_type(param, enum_names)).collect(),
+            Box::new(resolve_type(ret, enum_names)),
         ),
         // Generics are type-erased (see kolom-sema's `resolve_type` doc
         // comment) — `বাক্স<সংখ্যা>` is just the base `তথ্য`/`এনাম` "বাক্স".
@@ -237,10 +264,12 @@ fn resolve_type(te: &TypeExpr) -> Ty {
         // declaration) resolve as an ordinary unrecognized name here —
         // `Ty::Struct("T")` — which fails gracefully ("অজানা struct 'T'")
         // at the point layout is actually needed, same as এনাম/ফাংশন-টাইপ.
+        TypeExpr::Generic(id, _) if enum_names.contains(&id.name) => Ty::Enum(id.name.clone()),
         TypeExpr::Generic(id, _) => Ty::Struct(id.name.clone()),
         // Tuple types not yet supported in codegen
-        TypeExpr::Tuple(items) => Ty::Tuple(items.iter().map(resolve_type).collect()),
+        TypeExpr::Tuple(items) => Ty::Tuple(items.iter().map(|item| resolve_type(item, enum_names)).collect()),
         // Qualified types (module.TypeName) - treat as the type name for now
+        TypeExpr::Qualified(_, name) if enum_names.contains(&name.name) => Ty::Enum(name.name.clone()),
         TypeExpr::Qualified(_, name) => Ty::Struct(name.name.clone()),
     }
 }
@@ -273,11 +302,21 @@ fn mangle_full_decref(name: &str) -> String {
     format!("kfd_{}", hex(name))
 }
 
+fn mangle_enum_drop(name: &str) -> String {
+    format!("ked_{}", hex(name))
+}
+
+fn mangle_enum_full_decref(name: &str) -> String {
+    format!("kefd_{}", hex(name))
+}
+
 pub struct Gen {
     module: ObjectModule,
     ptr_ty: ClifType,
     funcs: HashMap<String, FuncInfo>,
     structs: HashMap<String, StructLayout>,
+    enum_names: HashSet<String>,
+    enums: HashMap<String, EnumLayout>,
     /// Top-level `ধ্রুবক` initializers, keyed by name. Kolom constants are
     /// immutable, so rather than allocating globals these are re-lowered
     /// inline wherever the name is referenced — which also makes them
@@ -339,6 +378,10 @@ pub struct Gen {
 }
 
 impl Gen {
+    fn resolve_type(&self, te: &TypeExpr) -> Ty {
+        resolve_type(te, &self.enum_names)
+    }
+
     /// Calls a named import from `rt` and returns its (single) result value.
     ///
     /// A fallible callee is followed by a poll, so the result cannot be used
@@ -370,6 +413,7 @@ impl Gen {
             Ty::Num => types::I64,
             Ty::Dec => types::F64,
             Ty::Bool => types::I8,
+            Ty::Ch => types::I64,
             _ => self.ptr_ty, // Txt/Arr/Shared/Struct: single heap pointer
         }
     }
@@ -377,7 +421,7 @@ impl Gen {
     fn clif_types(&self, ty: &Ty) -> Result<Vec<ClifType>, String> {
         Ok(match ty {
             Ty::Null => vec![],
-            Ty::Num | Ty::Dec | Ty::Bool | Ty::Txt | Ty::Arr(_) | Ty::Tuple(_) | Ty::Shared(_) | Ty::Struct(_) | Ty::Enum(_) | Ty::Map(_, _) => vec![self.clif_ty_of(ty)],
+            Ty::Num | Ty::Dec | Ty::Bool | Ty::Ch | Ty::Txt | Ty::Arr(_) | Ty::Tuple(_) | Ty::Shared(_) | Ty::Struct(_) | Ty::Enum(_) | Ty::Map(_, _) => vec![self.clif_ty_of(ty)],
             other => return Err(format!("M3 codegen: টাইপ '{}' এখনো সমর্থিত নয়", other)),
         })
     }
@@ -400,6 +444,7 @@ impl Gen {
             Ty::Num => CVal::Num(v),
             Ty::Dec => CVal::Dec(v),
             Ty::Bool => CVal::Bool(v),
+            Ty::Ch => CVal::Ch(v),
             Ty::Txt => CVal::Txt(v),
             Ty::Arr(inner) => CVal::Arr(v, inner.clone()),
             Ty::Tuple(items) => CVal::Tuple(v, items.clone()),
@@ -476,6 +521,14 @@ impl Gen {
                 let f = self.module.declare_func_in_func(self.struct_decref, b.func);
                 b.ins().call(f, &[val, fc_const, drop_addr]);
             }
+            Ty::Enum(name) => {
+                let layout = self.enums.get(name).cloned().ok_or_else(|| format!("অজানা enum '{}'", name))?;
+                let drop_fref = self.module.declare_func_in_func(layout.drop_id, b.func);
+                let drop_addr = b.ins().func_addr(self.ptr_ty, drop_fref);
+                let field_count = b.ins().iconst(types::I64, (layout.max_payload + 1) as i64);
+                let f = self.module.declare_func_in_func(self.struct_decref, b.func);
+                b.ins().call(f, &[val, field_count, drop_addr]);
+            }
             Ty::Tuple(items) => {
                 self.ensure_type_layouts(ty)?;
                 let name = tuple_layout_name(items);
@@ -500,7 +553,7 @@ impl Gen {
     /// `drop_elem`/`drop_payload` callback stored in array/shared headers.
     fn drop_addr_for(&mut self, b: &mut FunctionBuilder, ty: &Ty) -> Result<Value, String> {
         Ok(match ty {
-            Ty::Num | Ty::Dec | Ty::Bool => b.ins().iconst(self.ptr_ty, 0),
+            Ty::Num | Ty::Dec | Ty::Bool | Ty::Ch => b.ins().iconst(self.ptr_ty, 0),
             Ty::Txt => {
                 let f = self.module.declare_func_in_func(self.str_decref, b.func);
                 b.ins().func_addr(self.ptr_ty, f)
@@ -525,6 +578,11 @@ impl Gen {
                 let f = self.module.declare_func_in_func(layout.full_decref_id, b.func);
                 b.ins().func_addr(self.ptr_ty, f)
             }
+            Ty::Enum(name) => {
+                let layout = self.enums.get(name).cloned().ok_or_else(|| format!("অজানা enum '{}'", name))?;
+                let f = self.module.declare_func_in_func(layout.full_decref_id, b.func);
+                b.ins().func_addr(self.ptr_ty, f)
+            }
             _ => return Err("M2 codegen: এই উপাদান টাইপ এখনো সমর্থিত নয়".into()),
         })
     }
@@ -542,9 +600,10 @@ impl Gen {
             Lit::Int(i) => Ok(CVal::Num(b.ins().iconst(types::I64, *i))),
             Lit::Float(f) => Ok(CVal::Dec(b.ins().f64const(*f))),
             Lit::Bool(v) => Ok(CVal::Bool(b.ins().iconst(types::I8, if *v { 1 } else { 0 }))),
+            Lit::Char(c) => Ok(CVal::Ch(b.ins().iconst(types::I64, *c as u32 as i64))),
             Lit::Str(s) => self.make_str(b, s.as_bytes()),
             Lit::Array(elems) => self.lower_array_lit(b, elems, env),
-            Lit::Char(_) | Lit::Null => Err("M2 codegen: এই ধরনের literal এখনো সমর্থিত নয়".into()),
+            Lit::Null => Ok(CVal::Void),
         }
     }
 
@@ -667,6 +726,15 @@ impl Gen {
                 self.dec_binop_or_mod(b, op, a, cf)
             }
             (CVal::Bool(a), CVal::Bool(c)) => bool_binop(b, op, a, c),
+            (CVal::Ch(a), CVal::Ch(c)) => match op {
+                BinOp::Eq => Ok(CVal::Bool(b.ins().icmp(IntCC::Equal, a, c))),
+                BinOp::Neq => Ok(CVal::Bool(b.ins().icmp(IntCC::NotEqual, a, c))),
+                BinOp::Lt => Ok(CVal::Bool(b.ins().icmp(IntCC::SignedLessThan, a, c))),
+                BinOp::Gt => Ok(CVal::Bool(b.ins().icmp(IntCC::SignedGreaterThan, a, c))),
+                BinOp::Le => Ok(CVal::Bool(b.ins().icmp(IntCC::SignedLessThanOrEqual, a, c))),
+                BinOp::Ge => Ok(CVal::Bool(b.ins().icmp(IntCC::SignedGreaterThanOrEqual, a, c))),
+                _ => Err("'অক্ষর'-এ শুধু তুলনা সমর্থিত".into()),
+            },
             (CVal::Txt(a), CVal::Txt(c)) => match op {
                 BinOp::Add => Ok(CVal::Txt(self.call_rt(b, "kl_str_concat", &[a, c]))),
                 // No dedicated string-equality runtime call exists (or is
@@ -851,37 +919,124 @@ impl Gen {
         }
     }
 
-    /// `যোগ_করো(arr, item)` — mutates `arr` in place via `kl_arr_push_grow`,
-    /// which does real amortized-doubling growth (unlike `kl_arr_push`,
-    /// used elsewhere only to fill an array literal already allocated at
-    /// its exact final size — see the module doc in kolom-runtime). Growth
-    /// may `realloc`, changing the array's pointer, so `arr` must be a
-    /// plain local variable: the (possibly new) pointer is written straight
-    /// back into it with `def_var`, exactly like `lower_assign`'s ম্যাপ
-    /// index-assignment case already does for the same reason (a map insert
-    /// can also relocate the backing storage).
+    /// `যোগ_করো(arr, item)` — mutates an array lvalue via `kl_arr_push_grow`.
+    /// Growth may `realloc`, so the returned pointer is written back to the
+    /// local or container slot from which the array was read.
     fn lower_push(&mut self, b: &mut FunctionBuilder, args: &[Expr], env: &mut Env) -> Result<CVal, String> {
         if args.len() != 2 {
             return Err("M2 codegen: যোগ_করো() ঠিক দুইটি আর্গুমেন্ট নেয়".into());
         }
-        let id = match &args[0].kind {
-            ExprKind::Ident(id) => id,
-            _ => return Err("M2 codegen: যোগ_করো()-এর প্রথম আর্গুমেন্ট একটি সাধারণ ভ্যারিয়েবল হতে হবে".into()),
-        };
-        let sym = env.lookup(&id.name).ok_or_else(|| format!("অজানা ভ্যারিয়েবল '{}'", id.name))?;
-        if !matches!(sym.ty, Ty::Arr(_)) {
-            return Err("M2 codegen: যোগ_করো() একটি অ্যারে নেয়".into());
-        }
-        let arr_ptr = b.use_var(sym.var);
+        let (elem_ty, arr_ptr, location) = self.lower_array_location(b, &args[0], env)?;
         let item = self.lower_expr_for_binding(b, &args[1], env)?;
+        if cval_ty(&item) != elem_ty {
+            return Err(format!("যোগ_করো()-এর উপাদানের টাইপ '{}' হওয়া দরকার", elem_ty));
+        }
         let slot = b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 8, 0));
         let addr = b.ins().stack_addr(self.ptr_ty, slot, 0);
         self.store_cval(b, &item, addr, 0);
         let pushf = self.module.declare_func_in_func(self.arr_push_grow, b.func);
         let call = b.ins().call(pushf, &[arr_ptr, addr]);
         let new_ptr = b.inst_results(call)[0];
-        b.def_var(sym.var, new_ptr);
+        match location {
+            ArrayLocation::Local(var) => b.def_var(var, new_ptr),
+            ArrayLocation::Slot(slot) => {
+                b.ins().store(MemFlagsData::trusted(), new_ptr, slot, 0);
+            }
+        }
         Ok(CVal::Void)
+    }
+
+    fn lower_array_location(&mut self, b: &mut FunctionBuilder, target: &Expr, env: &mut Env) -> Result<(Ty, Value, ArrayLocation), String> {
+        if let ExprKind::Ident(id) = &target.kind {
+            let sym = env.lookup(&id.name).ok_or_else(|| format!("অজানা ভ্যারিয়েবল '{}'", id.name))?;
+            if let Ty::Arr(elem_ty) = sym.ty {
+                return Ok((*elem_ty, b.use_var(sym.var), ArrayLocation::Local(sym.var)));
+            }
+            return Err("M2 codegen: যোগ_করো() একটি অ্যারে নেয়".into());
+        }
+
+        let (base, suffixes) = match &target.kind {
+            ExprKind::Qualified { module, name } => (
+                Expr { kind: ExprKind::Ident(module.clone()), pos: target.pos },
+                vec![Suffix::Field(name.clone())],
+            ),
+            ExprKind::Postfix(base, suffixes) => ((**base).clone(), suffixes.clone()),
+            _ => return Err("M2 codegen: যোগ_করো()-এর প্রথম আর্গুমেন্ট একটি পরিবর্তনযোগ্য অ্যারে হতে হবে".into()),
+        };
+        if suffixes.is_empty() || !suffixes.iter().all(is_access_suffix) {
+            return Err("M2 codegen: যোগ_করো()-এর প্রথম আর্গুমেন্ট একটি পরিবর্তনযোগ্য অ্যারে হতে হবে".into());
+        }
+
+        let mut current = self.lower_expr(b, &base, env)?;
+        let root_map_var = match (&base.kind, &current) {
+            (ExprKind::Ident(id), CVal::Map(..)) => env.lookup(&id.name).map(|sym| sym.var),
+            _ => None,
+        };
+        let mut parent_slot = None;
+        let mut final_slot = None;
+        let mut final_ty = None;
+        for (index, suffix) in suffixes.iter().enumerate() {
+            let is_last = index + 1 == suffixes.len();
+            let (slot, ty) = match (suffix, current.clone()) {
+                (Suffix::Field(field), CVal::Struct(ptr, name)) => {
+                    let layout = self.structs.get(&name).cloned().ok_or_else(|| format!("অজানা struct '{}'", name))?;
+                    let field_index = layout.fields.iter().position(|(field_name, _)| field_name == &field.name)
+                        .ok_or_else(|| format!("'{}'-এ '{}' ফিল্ড নেই", name, field.name))?;
+                    let offset = b.ins().iconst(self.ptr_ty, (8 + field_index * 8) as i64);
+                    (b.ins().iadd(ptr, offset), layout.fields[field_index].1.clone())
+                }
+                (Suffix::Index(ix, _), CVal::Arr(ptr, elem_ty)) => {
+                    let ix = self.lower_expr_num(b, ix, env)?;
+                    let get = self.module.declare_func_in_func(self.arr_get_ptr, b.func);
+                    let call = b.ins().call(get, &[ptr, ix]);
+                    let slot = b.inst_results(call)[0];
+                    self.maybe_poll(b);
+                    (slot, *elem_ty)
+                }
+                (Suffix::Index(ix, _), CVal::Map(ptr, _key_ty, val_ty)) => {
+                    let key = self.lower_expr(b, ix, env)?;
+                    let key_bits = self.map_key_bits(b, &key)?;
+                    let slot = if is_last {
+                        self.lower_map_set_slot(b, ptr, key_bits, parent_slot, root_map_var)?
+                    } else {
+                        self.lower_map_find_slot(b, ptr, key_bits)?
+                    };
+                    (slot, *val_ty)
+                }
+                (Suffix::TupleIndex(tuple_index, _), CVal::Tuple(ptr, items)) => {
+                    let ty = items.get(*tuple_index as usize)
+                        .ok_or_else(|| format!("টাপল ইন্ডেক্স {} বাইরে", tuple_index))?.clone();
+                    let offset = b.ins().iconst(self.ptr_ty, (8 + *tuple_index as usize * 8) as i64);
+                    (b.ins().iadd(ptr, offset), ty)
+                }
+                (Suffix::TupleIndex(tuple_index, _), CVal::Struct(ptr, name)) => {
+                    let layout = self.structs.get(&name).cloned().ok_or_else(|| format!("অজানা struct '{}'", name))?;
+                    let ty = layout.fields.get(*tuple_index as usize)
+                        .ok_or_else(|| format!("টাপল ইন্ডেক্স {} বাইরে", tuple_index))?.1.clone();
+                    let offset = b.ins().iconst(self.ptr_ty, (8 + *tuple_index as usize * 8) as i64);
+                    (b.ins().iadd(ptr, offset), ty)
+                }
+                (Suffix::Field(_), _) => return Err("M2 codegen: '.' শুধু struct-এ ব্যবহার করা যায়".into()),
+                (Suffix::Index(..), _) => return Err("M2 codegen: '[]' শুধু array বা ম্যাপে ব্যবহার করা যায়".into()),
+                (Suffix::TupleIndex(..), _) => return Err("M2 codegen: tuple index শুধু tuple-এ ব্যবহার করা যায়".into()),
+                (Suffix::Call(..), _) => unreachable!("filtered out by is_access_suffix"),
+            };
+            if is_last {
+                final_slot = Some(slot);
+                final_ty = Some(ty);
+            } else {
+                current = self.load_cval(b, &ty, slot, 0);
+                parent_slot = Some(slot);
+            }
+        }
+
+        let ty = final_ty.ok_or("যোগ_করো()-এর প্রথম আর্গুমেন্ট একটি অ্যারে হতে হবে")?;
+        let Ty::Arr(elem_ty) = ty else {
+            return Err("M2 codegen: যোগ_করো() একটি অ্যারে নেয়".into());
+        };
+        let slot = final_slot.expect("non-empty suffix list has a final slot");
+        let arr_ptr = cval_value(&self.load_cval(b, &Ty::Arr(elem_ty.clone()), slot, 0));
+        Ok((*elem_ty, arr_ptr, ArrayLocation::Slot(slot)))
     }
 
     fn lower_to_text(&mut self, b: &mut FunctionBuilder, args: &[Expr], env: &mut Env) -> Result<CVal, String> {
@@ -897,6 +1052,7 @@ impl Gen {
             }
             CVal::Dec(x) => Ok(CVal::Txt(self.call_rt(b, "kl_dec_to_text", &[x]))),
             CVal::Bool(x) => Ok(CVal::Txt(self.call_rt(b, "kl_bool_to_text", &[x]))),
+            CVal::Ch(x) => Ok(CVal::Txt(self.call_rt(b, "kl_char_to_text", &[x]))),
             _ => Err("M3 codegen: লেখায়() এখনো শুধু 'সংখ্যা'/'দশমিক'/'বুলিয়ান'-এ সমর্থিত".into()),
         }
     }
@@ -999,6 +1155,39 @@ impl Gen {
         Ok(CVal::Struct(ptr, name.to_string()))
     }
 
+    fn find_enum_variant(&self, variant_name: &str) -> Option<(String, EnumVariantLayout)> {
+        self.enums.iter().find_map(|(enum_name, layout)| {
+            layout
+                .variants
+                .iter()
+                .find(|variant| variant.name == variant_name)
+                .cloned()
+                .map(|variant| (enum_name.clone(), variant))
+        })
+    }
+
+    fn lower_enum_new(&mut self, b: &mut FunctionBuilder, enum_name: &str, variant: &EnumVariantLayout, args: &[Expr], env: &mut Env) -> Result<CVal, String> {
+        let layout = self.enums.get(enum_name).cloned().ok_or_else(|| format!("অজানা enum '{}'", enum_name))?;
+        if args.len() != variant.payload.len() {
+            return Err(format!("'{}' ভ্যারিয়েন্টে {}টি আর্গুমেন্ট দরকার", variant.name, variant.payload.len()));
+        }
+        let field_count = b.ins().iconst(types::I64, (layout.max_payload + 1) as i64);
+        let newf = self.module.declare_func_in_func(self.struct_new, b.func);
+        let call = b.ins().call(newf, &[field_count]);
+        let ptr = b.inst_results(call)[0];
+        let tag = b.ins().iconst(types::I64, variant.tag);
+        b.ins().store(MemFlagsData::trusted(), tag, ptr, 8);
+        for (index, (arg, expected_ty)) in args.iter().zip(&variant.payload).enumerate() {
+            self.ensure_type_layouts(expected_ty)?;
+            let value = self.lower_expr_for_binding(b, arg, env)?;
+            if cval_ty(&value) != *expected_ty {
+                return Err(format!("'{}' ভ্যারিয়েন্টের {} নম্বর আর্গুমেন্টের টাইপ মেলে না", variant.name, index + 1));
+            }
+            self.store_cval(b, &value, ptr, (16 + index * 8) as i32);
+        }
+        Ok(CVal::Enum(ptr, enum_name.to_string()))
+    }
+
     fn apply_field(&mut self, b: &mut FunctionBuilder, bv: CVal, fld: &Ident) -> Result<CVal, String> {
         let (ptr, name) = match bv {
             CVal::Struct(p, n) => (p, n),
@@ -1034,6 +1223,10 @@ impl Gen {
                 // than `rt`, so `call_rt`'s own poll does not apply.)
                 self.maybe_poll(b);
                 Ok(self.load_cval(b, &elem_ty, addr, 0))
+            }
+            CVal::Txt(ptr) => {
+                let idx = self.lower_expr_num(b, ix, env)?;
+                Ok(CVal::Ch(self.call_rt(b, "kl_str_char_at", &[ptr, idx])))
             }
             CVal::Map(map_ptr, _key_ty, val_ty) => {
                 let kv = self.lower_expr(b, ix, env)?;
@@ -1107,6 +1300,11 @@ impl Gen {
                 let f = self.module.declare_func_in_func(self.print_bool, b.func);
                 b.ins().call(f, &[val]);
             }
+            CVal::Ch(val) => {
+                let text = self.call_rt(b, "kl_char_to_text", &[val]);
+                let f = self.module.declare_func_in_func(self.print_text, b.func);
+                b.ins().call(f, &[text]);
+            }
             CVal::Txt(p) => {
                 let f = self.module.declare_func_in_func(self.print_text, b.func);
                 b.ins().call(f, &[p]);
@@ -1159,6 +1357,7 @@ impl Gen {
             }
             CVal::Dec(x) => self.call_rt(b, "kl_dec_to_text", &[x]),
             CVal::Bool(x) => self.call_rt(b, "kl_bool_to_text", &[x]),
+            CVal::Ch(x) => self.call_rt(b, "kl_char_to_text", &[x]),
             CVal::Txt(p) => p,
             CVal::Shared(ptr, inner_ty) => {
                 let pf = self.module.declare_func_in_func(self.shared_payload_ptr, b.func);
@@ -1169,7 +1368,7 @@ impl Gen {
             }
             CVal::Tuple(ptr, items) => self.lower_tuple_display_text(b, ptr, &items)?,
             CVal::Struct(ptr, name) => self.lower_struct_display_text(b, ptr, &name)?,
-            CVal::Enum(ptr, _) => ptr,
+            CVal::Enum(ptr, name) => self.lower_enum_display_text(b, ptr, &name)?,
             CVal::Arr(ptr, elem_ty) => self.lower_arr_display_text(b, ptr, &elem_ty)?,
             CVal::Map(ptr, key_ty, val_ty) => self.lower_map_display_text(b, ptr, &key_ty, &val_ty)?,
             CVal::Void => return Err("M3 codegen: ফাঁকা মান প্রিন্ট করা যায় না".into()),
@@ -1197,6 +1396,57 @@ impl Gen {
         }
         let close = self.lit_str(b, "}")?;
         Ok(self.call_rt(b, "kl_str_concat", &[acc, close]))
+    }
+
+    fn lower_enum_display_text(&mut self, b: &mut FunctionBuilder, ptr: Value, name: &str) -> Result<Value, String> {
+        let layout = self.enums.get(name).cloned().ok_or_else(|| format!("অজানা enum '{}'", name))?;
+        let tag = b.ins().load(types::I64, MemFlagsData::trusted(), ptr, 8);
+        let result_slot = b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 8, 0));
+        let merge = b.create_block();
+
+        for variant in &layout.variants {
+            let arm = b.create_block();
+            let next = b.create_block();
+            let expected = b.ins().iconst(types::I64, variant.tag);
+            let matches = b.ins().icmp(IntCC::Equal, tag, expected);
+            b.ins().brif(matches, arm, &[], next, &[]);
+
+            b.switch_to_block(arm);
+            b.seal_block(arm);
+            let mut display = self.lit_str(b, &variant.name)?;
+            if !variant.payload.is_empty() {
+                let open = self.lit_str(b, "(")?;
+                display = self.call_rt(b, "kl_str_concat", &[display, open]);
+                for (index, ty) in variant.payload.iter().enumerate() {
+                    if index > 0 {
+                        let separator = self.lit_str(b, ", ")?;
+                        display = self.call_rt(b, "kl_str_concat", &[display, separator]);
+                    }
+                    let value = self.load_cval(b, ty, ptr, (16 + index * 8) as i32);
+                    let value_display = self.lower_to_display_text(b, value)?;
+                    display = self.call_rt(b, "kl_str_concat", &[display, value_display]);
+                }
+                let close = self.lit_str(b, ")")?;
+                display = self.call_rt(b, "kl_str_concat", &[display, close]);
+            }
+            let result_addr = b.ins().stack_addr(self.ptr_ty, result_slot, 0);
+            b.ins().store(MemFlagsData::trusted(), display, result_addr, 0);
+            b.ins().jump(merge, &[]);
+
+            b.switch_to_block(next);
+            b.seal_block(next);
+        }
+
+        self.call_rt_void(b, "kl_match_fail", &[]);
+        let invalid = b.ins().iconst(self.ptr_ty, 0);
+        let result_addr = b.ins().stack_addr(self.ptr_ty, result_slot, 0);
+        b.ins().store(MemFlagsData::trusted(), invalid, result_addr, 0);
+        b.ins().jump(merge, &[]);
+
+        b.switch_to_block(merge);
+        b.seal_block(merge);
+        let result_addr = b.ins().stack_addr(self.ptr_ty, result_slot, 0);
+        Ok(b.ins().load(self.ptr_ty, MemFlagsData::trusted(), result_addr, 0))
     }
 
     fn lower_tuple_display_text(&mut self, b: &mut FunctionBuilder, ptr: Value, items: &[Ty]) -> Result<Value, String> {
@@ -1345,6 +1595,253 @@ impl Gen {
         })
     }
 
+    fn lower_match(&mut self, b: &mut FunctionBuilder, m: &MatchExpr, env: &mut Env) -> Result<CVal, String> {
+        let scrutinee = self.lower_expr_for_binding(b, &m.scrutinee, env)?;
+        let (ptr, enum_name) = match scrutinee {
+            CVal::Enum(ptr, name) => (ptr, name),
+            _ => return Err("'মিলাও'-এর স্ক্রুটিনি একটি enum মান হতে হবে".into()),
+        };
+        let layout = self.enums.get(&enum_name).cloned().ok_or_else(|| format!("অজানা enum '{}'", enum_name))?;
+        if m.arms.is_empty() {
+            return Err("'মিলাও'-এ অন্তত একটি শাখা থাকতে হবে".into());
+        }
+
+        let tag = b.ins().load(types::I64, MemFlagsData::trusted(), ptr, 8);
+        let result_slot = b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 8, 0));
+        let merge = b.create_block();
+        let mut result_ty: Option<Ty> = None;
+        let mut has_wildcard = false;
+
+        for arm in &m.arms {
+            let (variant, binds, wildcard) = match &arm.pattern {
+                Pattern::Variant { name, binds, .. } => {
+                    let variant = layout
+                        .variants
+                        .iter()
+                        .find(|variant| variant.name == name.name)
+                        .cloned()
+                        .ok_or_else(|| format!("'{}' enum-এ '{}' ভ্যারিয়েন্ট নেই", enum_name, name.name))?;
+                    (Some(variant), binds.as_slice(), false)
+                }
+                Pattern::Qualified { variant, binds, .. } => {
+                    let variant = layout
+                        .variants
+                        .iter()
+                        .find(|item| item.name == variant.name)
+                        .cloned()
+                        .ok_or_else(|| format!("'{}' enum-এ '{}' ভ্যারিয়েন্ট নেই", enum_name, variant.name))?;
+                    (Some(variant), binds.as_slice(), false)
+                }
+                Pattern::Wildcard(_) => {
+                    has_wildcard = true;
+                    (None, &[] as &[Ident], true)
+                }
+                Pattern::Tuple(_, _) | Pattern::Literal(_, _) => {
+                    return Err("'মিলাও'-এর এই প্যাটার্ন নেটিভ enum ম্যাচে সমর্থিত নয়".into());
+                }
+            };
+
+            if let Some(variant) = &variant {
+                if binds.len() != variant.payload.len() {
+                    return Err(format!("'{}' প্যাটার্নে {}টি বাইন্ডিং দরকার", variant.name, variant.payload.len()));
+                }
+            }
+
+            let arm_block = b.create_block();
+            if wildcard {
+                b.ins().jump(arm_block, &[]);
+            } else {
+                let next_test = b.create_block();
+                let expected = b.ins().iconst(types::I64, variant.as_ref().unwrap().tag);
+                let matches = b.ins().icmp(IntCC::Equal, tag, expected);
+                b.ins().brif(matches, arm_block, &[], next_test, &[]);
+
+                b.switch_to_block(arm_block);
+                b.seal_block(arm_block);
+                env.push();
+                if let Some(variant) = &variant {
+                    for (index, (bind, ty)) in binds.iter().zip(&variant.payload).enumerate() {
+                        let value = self.load_cval(b, ty, ptr, (16 + index * 8) as i32);
+                        if is_owning(ty) {
+                            self.emit_incref(b, cval_value(&value));
+                        }
+                        let var = b.declare_var(self.clif_ty_of(ty));
+                        b.def_var(var, cval_value(&value));
+                        env.insert(bind.name.clone(), Sym { ty: ty.clone(), var });
+                    }
+                }
+                let result = self.lower_expr_for_binding(b, &arm.body, env)?;
+                let ty = cval_ty(&result);
+                if let Some(previous) = &result_ty {
+                    if previous != &ty {
+                        return Err(format!("'মিলাও'-এর শাখাগুলোর ফলের টাইপ এক নয়: '{}' এবং '{}'", previous, ty));
+                    }
+                } else {
+                    result_ty = Some(ty.clone());
+                }
+                if ty != Ty::Null {
+                    let result_addr = b.ins().stack_addr(self.ptr_ty, result_slot, 0);
+                    self.store_cval(b, &result, result_addr, 0);
+                }
+                let scope = env.pop_scope();
+                self.decref_scope(b, &scope)?;
+                self.emit_decref(b, &Ty::Enum(enum_name.clone()), ptr)?;
+                b.ins().jump(merge, &[]);
+
+                b.switch_to_block(next_test);
+                b.seal_block(next_test);
+                continue;
+            }
+
+            b.switch_to_block(arm_block);
+            b.seal_block(arm_block);
+            env.push();
+            let result = self.lower_expr_for_binding(b, &arm.body, env)?;
+            let ty = cval_ty(&result);
+            if let Some(previous) = &result_ty {
+                if previous != &ty {
+                    return Err(format!("'মিলাও'-এর শাখাগুলোর ফলের টাইপ এক নয়: '{}' এবং '{}'", previous, ty));
+                }
+            } else {
+                result_ty = Some(ty.clone());
+            }
+            if ty != Ty::Null {
+                let result_addr = b.ins().stack_addr(self.ptr_ty, result_slot, 0);
+                self.store_cval(b, &result, result_addr, 0);
+            }
+            let scope = env.pop_scope();
+            self.decref_scope(b, &scope)?;
+            self.emit_decref(b, &Ty::Enum(enum_name.clone()), ptr)?;
+            b.ins().jump(merge, &[]);
+            break;
+        }
+
+        if !has_wildcard {
+            self.emit_decref(b, &Ty::Enum(enum_name.clone()), ptr)?;
+            self.call_rt_void(b, "kl_match_fail", &[]);
+            let invalid = b.ins().iconst(types::I64, 0);
+            let result_addr = b.ins().stack_addr(self.ptr_ty, result_slot, 0);
+            b.ins().store(MemFlagsData::trusted(), invalid, result_addr, 0);
+            b.ins().jump(merge, &[]);
+        }
+
+        b.switch_to_block(merge);
+        b.seal_block(merge);
+        let ty = result_ty.ok_or("'মিলাও'-এর কোনো ফল নির্ধারণ করা যায়নি")?;
+        if ty == Ty::Null {
+            Ok(CVal::Void)
+        } else {
+            let result_addr = b.ins().stack_addr(self.ptr_ty, result_slot, 0);
+            let value = b.ins().load(self.clif_ty_of(&ty), MemFlagsData::trusted(), result_addr, 0);
+            Ok(self.wrap_cval(&ty, value))
+        }
+    }
+
+    fn lower_match_stmt(&mut self, b: &mut FunctionBuilder, m: &MatchStmt, env: &mut Env, loops: &mut Vec<LoopCtx>) -> Result<bool, String> {
+        let scrutinee = self.lower_expr_for_binding(b, &m.scrutinee, env)?;
+        let (ptr, enum_name) = match scrutinee {
+            CVal::Enum(ptr, name) => (ptr, name),
+            _ => return Err("'মিলাও'-এর স্ক্রুটিনি একটি enum মান হতে হবে".into()),
+        };
+        let layout = self.enums.get(&enum_name).cloned().ok_or_else(|| format!("অজানা enum '{}'", enum_name))?;
+        if m.arms.is_empty() {
+            return Err("'মিলাও'-এ অন্তত একটি শাখা থাকতে হবে".into());
+        }
+
+        let tag = b.ins().load(types::I64, MemFlagsData::trusted(), ptr, 8);
+        let merge = b.create_block();
+        let mut has_wildcard = false;
+        let mut reaches_merge = false;
+
+        for arm in &m.arms {
+            let (variant, binds, wildcard) = match &arm.pattern {
+                Pattern::Variant { name, binds, .. } => {
+                    let variant = layout.variants.iter().find(|item| item.name == name.name)
+                        .cloned().ok_or_else(|| format!("'{}' enum-এ '{}' ভ্যারিয়েন্ট নেই", enum_name, name.name))?;
+                    (Some(variant), binds.as_slice(), false)
+                }
+                Pattern::Qualified { variant, binds, .. } => {
+                    let found = layout.variants.iter().find(|item| item.name == variant.name)
+                        .cloned().ok_or_else(|| format!("'{}' enum-এ '{}' ভ্যারিয়েন্ট নেই", enum_name, variant.name))?;
+                    (Some(found), binds.as_slice(), false)
+                }
+                Pattern::Wildcard(_) => {
+                    has_wildcard = true;
+                    (None, &[] as &[Ident], true)
+                }
+                Pattern::Tuple(_, _) | Pattern::Literal(_, _) => {
+                    return Err("'মিলাও'-এর এই প্যাটার্ন নেটিভ enum ম্যাচে সমর্থিত নয়".into());
+                }
+            };
+            if let Some(variant) = &variant {
+                if binds.len() != variant.payload.len() {
+                    return Err(format!("'{}' প্যাটার্নে {}টি বাইন্ডিং দরকার", variant.name, variant.payload.len()));
+                }
+            }
+
+            let arm_block = b.create_block();
+            if wildcard {
+                b.ins().jump(arm_block, &[]);
+            } else {
+                let next_test = b.create_block();
+                let expected = b.ins().iconst(types::I64, variant.as_ref().unwrap().tag);
+                let matches = b.ins().icmp(IntCC::Equal, tag, expected);
+                b.ins().brif(matches, arm_block, &[], next_test, &[]);
+                b.switch_to_block(arm_block);
+                b.seal_block(arm_block);
+                env.push();
+                for (index, (bind, ty)) in binds.iter().zip(&variant.as_ref().unwrap().payload).enumerate() {
+                    let value = self.load_cval(b, ty, ptr, (16 + index * 8) as i32);
+                    if is_owning(ty) {
+                        self.emit_incref(b, cval_value(&value));
+                    }
+                    let var = b.declare_var(self.clif_ty_of(ty));
+                    b.def_var(var, cval_value(&value));
+                    env.insert(bind.name.clone(), Sym { ty: ty.clone(), var });
+                }
+                self.emit_decref(b, &Ty::Enum(enum_name.clone()), ptr)?;
+                let terminated = self.lower_stmts(b, &arm.body.stmts, env, loops)?;
+                let arm_scope = env.pop_scope();
+                if !terminated {
+                    self.decref_scope(b, &arm_scope)?;
+                    b.ins().jump(merge, &[]);
+                    reaches_merge = true;
+                }
+                b.switch_to_block(next_test);
+                b.seal_block(next_test);
+                continue;
+            }
+
+            b.switch_to_block(arm_block);
+            b.seal_block(arm_block);
+            env.push();
+            self.emit_decref(b, &Ty::Enum(enum_name.clone()), ptr)?;
+            let terminated = self.lower_stmts(b, &arm.body.stmts, env, loops)?;
+            let arm_scope = env.pop_scope();
+            if !terminated {
+                self.decref_scope(b, &arm_scope)?;
+                b.ins().jump(merge, &[]);
+                reaches_merge = true;
+            }
+            break;
+        }
+
+        if !has_wildcard {
+            self.emit_decref(b, &Ty::Enum(enum_name), ptr)?;
+            self.call_rt_void(b, "kl_match_fail", &[]);
+            b.ins().jump(merge, &[]);
+            reaches_merge = true;
+        }
+        b.switch_to_block(merge);
+        b.seal_block(merge);
+        if reaches_merge {
+            Ok(false)
+        } else {
+            b.ins().trap(cranelift_codegen::ir::TrapCode::unwrap_user(1));
+            Ok(true)
+        }
+    }
+
     fn lower_expr(&mut self, b: &mut FunctionBuilder, e: &Expr, env: &mut Env) -> Result<CVal, String> {
         match &e.kind {
             ExprKind::Lit(l) => self.lower_lit(b, l, env),
@@ -1388,6 +1885,22 @@ impl Gen {
                             "সাজাও" => return self.lower_sort(b, args, env),
                             "যোগ_করো" => return self.lower_push(b, args, env),
                             "লেখায়" => return self.lower_to_text(b, args, env),
+                            "কোডে" => {
+                                if args.len() != 1 {
+                                    return Err("'কোডে' ঠিক একটি আর্গুমেন্ট নেয়".into());
+                                }
+                                return match self.lower_expr(b, &args[0], env)? {
+                                    CVal::Ch(ch) => Ok(CVal::Num(ch)),
+                                    _ => Err("'কোডে' 'অক্ষর' নেয়".into()),
+                                };
+                            }
+                            "অক্ষরে" => {
+                                if args.len() != 1 {
+                                    return Err("'অক্ষরে' ঠিক একটি আর্গুমেন্ট নেয়".into());
+                                }
+                                let n = self.lower_expr_num(b, &args[0], env)?;
+                                return Ok(CVal::Ch(self.call_rt(b, "kl_char_from_num", &[n])));
+                            }
                             "সংখ্যায়" => return self.lower_parse(b, args, env, false),
                             "দশমিকে" => return self.lower_parse(b, args, env, true),
                             "শেয়ার_করো" => return self.lower_share(b, args, env),
@@ -1408,6 +1921,9 @@ impl Gen {
                         }
                         if self.structs.contains_key(&id.name) {
                             return self.lower_struct_new(b, &id.name, args, env);
+                        }
+                        if let Some((enum_name, variant)) = self.find_enum_variant(&id.name) {
+                            return self.lower_enum_new(b, &enum_name, &variant, args, env);
                         }
                         if self.funcs.contains_key(&id.name) {
                             return self.lower_call(b, &id.name, args, env);
@@ -1540,13 +2056,7 @@ impl Gen {
                 Err("M2 codegen: module-qualified কল (স্ট্যান্ডার্ড লাইব্রেরি) এখনো সমর্থিত নয়".into())
             }
             ExprKind::FieldAssign(base_id, fld, rhs) => self.lower_field_assign(b, base_id, fld, rhs, env),
-            // `এনাম`/`মিলাও` are interpreter-only for now (see
-            // kolom-interp's `Value::Enum`/`eval_match`) — native codegen
-            // (tagged-union layout, tag-switch lowering, discriminant-aware
-            // drop) is tracked separately in docs/v2-prerequisites.md.
-            ExprKind::Match(_) => Err(
-                "'মিলাও' এখনো নেটিভ কম্পাইলে (কলম বিল্ড) সমর্থিত নয় — আপাতত 'কলম চালাও' ব্যবহার করুন".into(),
-            ),
+            ExprKind::Match(m) => self.lower_match(b, m, env),
             ExprKind::Tuple(items) => self.lower_tuple_lit(b, items, env),
             ExprKind::Nested(block) => self.lower_nested_block(b, block, env),
         }
@@ -2653,7 +3163,9 @@ impl Gen {
             let TypeExpr::Map(k, val) = ty_hint.ok_or("M3 codegen: 'ম্যাপ_তৈরি()' ব্যবহারে টাইপ টীকা আবশ্যক, যেমন `ধরি x: ম্যাপ[লেখা, সংখ্যা] = ...`")? else {
                 return Err("M3 codegen: 'ম্যাপ_তৈরি()'-এর টাইপ টীকা অবশ্যই 'ম্যাপ[K, V]' হতে হবে".into());
             };
-            let v = self.lower_map_new(b, &resolve_type(k), &resolve_type(val))?;
+            let key_ty = self.resolve_type(k);
+            let value_ty = self.resolve_type(val);
+            let v = self.lower_map_new(b, &key_ty, &value_ty)?;
             let ty = cval_ty(&v);
             let cty = self.clif_ty_of(&ty);
             let var = b.declare_var(cty);
@@ -2666,7 +3178,8 @@ impl Gen {
         // annotation.
         if matches!(&init.kind, ExprKind::Lit(Lit::Array(elems)) if elems.is_empty()) {
             if let Some(TypeExpr::Array(inner)) = ty_hint {
-                let v = self.lower_empty_array_lit(b, resolve_type(inner))?;
+                let elem_ty = self.resolve_type(inner);
+                let v = self.lower_empty_array_lit(b, elem_ty)?;
                 let ty = cval_ty(&v);
                 let cty = self.clif_ty_of(&ty);
                 let var = b.declare_var(cty);
@@ -2919,7 +3432,7 @@ impl Gen {
             // (re)built by a separate generated `kl_build_ui` function, so
             // here it's a no-op — see `lower_display_body`/`generate_build_ui`.
             Stmt::Display(_) => Ok(false),
-            Stmt::Match(_) => Ok(false), // TODO: implement match statement
+            Stmt::Match(m) => self.lower_match_stmt(b, m, env, loops),
             Stmt::Widget(w) => self.lower_widget(b, w, env, loops).map(|_| false),
         }
     }
@@ -3171,7 +3684,15 @@ impl Gen {
                 let z = b.ins().iconst(types::I8, 0);
                 b.ins().return_(&[z]);
             }
+            Ty::Ch => {
+                let z = b.ins().iconst(types::I64, 0);
+                b.ins().return_(&[z]);
+            }
             Ty::Txt | Ty::Arr(_) | Ty::Tuple(_) | Ty::Shared(_) | Ty::Struct(_) => {
+                let z = b.ins().iconst(self.ptr_ty, 0);
+                b.ins().return_(&[z]);
+            }
+            Ty::Enum(_) => {
                 let z = b.ins().iconst(self.ptr_ty, 0);
                 b.ins().return_(&[z]);
             }
@@ -3367,6 +3888,83 @@ impl Gen {
         self.module.clear_context(&mut ctx);
         Ok(())
     }
+
+    fn generate_enum_drop(&mut self, name: &str) -> Result<(), String> {
+        let layout = self.enums.get(name).cloned().expect("enum pre-declared");
+        let mut sig = self.module.make_signature();
+        sig.params.push(AbiParam::new(self.ptr_ty));
+        let mut ctx = self.module.make_context();
+        ctx.func.signature = sig;
+        let mut fbx = FunctionBuilderContext::new();
+        {
+            let mut b = FunctionBuilder::new(&mut ctx.func, &mut fbx);
+            let entry = b.create_block();
+            b.append_block_params_for_function_params(entry);
+            b.switch_to_block(entry);
+            b.seal_block(entry);
+            let self_ptr = b.block_params(entry)[0];
+            let tag = b.ins().load(types::I64, MemFlagsData::trusted(), self_ptr, 8);
+            let done = b.create_block();
+
+            for variant in layout.variants.iter().filter(|variant| variant.payload.iter().any(is_owning)) {
+                let arm = b.create_block();
+                let next = b.create_block();
+                let expected = b.ins().iconst(types::I64, variant.tag);
+                let matches = b.ins().icmp(IntCC::Equal, tag, expected);
+                b.ins().brif(matches, arm, &[], next, &[]);
+
+                b.switch_to_block(arm);
+                b.seal_block(arm);
+                for (index, ty) in variant.payload.iter().enumerate() {
+                    if is_owning(ty) {
+                        let value = b.ins().load(self.clif_ty_of(ty), MemFlagsData::trusted(), self_ptr, (16 + index * 8) as i32);
+                        self.emit_decref(&mut b, ty, value)?;
+                    }
+                }
+                b.ins().jump(done, &[]);
+
+                b.switch_to_block(next);
+                b.seal_block(next);
+            }
+            b.ins().jump(done, &[]);
+            b.switch_to_block(done);
+            b.seal_block(done);
+            b.ins().return_(&[]);
+            let cfg = self.module.target_config();
+            b.finalize(cfg);
+        }
+        self.module.define_function(layout.drop_id, &mut ctx).map_err(|e| e.to_string())?;
+        self.module.clear_context(&mut ctx);
+        Ok(())
+    }
+
+    fn generate_enum_full_decref(&mut self, name: &str) -> Result<(), String> {
+        let layout = self.enums.get(name).cloned().expect("enum pre-declared");
+        let mut sig = self.module.make_signature();
+        sig.params.push(AbiParam::new(self.ptr_ty));
+        let mut ctx = self.module.make_context();
+        ctx.func.signature = sig;
+        let mut fbx = FunctionBuilderContext::new();
+        {
+            let mut b = FunctionBuilder::new(&mut ctx.func, &mut fbx);
+            let entry = b.create_block();
+            b.append_block_params_for_function_params(entry);
+            b.switch_to_block(entry);
+            b.seal_block(entry);
+            let self_ptr = b.block_params(entry)[0];
+            let drop_fref = self.module.declare_func_in_func(layout.drop_id, b.func);
+            let drop_addr = b.ins().func_addr(self.ptr_ty, drop_fref);
+            let field_count = b.ins().iconst(types::I64, (layout.max_payload + 1) as i64);
+            let f = self.module.declare_func_in_func(self.struct_decref, b.func);
+            b.ins().call(f, &[self_ptr, field_count, drop_addr]);
+            b.ins().return_(&[]);
+            let cfg = self.module.target_config();
+            b.finalize(cfg);
+        }
+        self.module.define_function(layout.full_decref_id, &mut ctx).map_err(|e| e.to_string())?;
+        self.module.clear_context(&mut ctx);
+        Ok(())
+    }
 }
 
 fn num_binop(b: &mut FunctionBuilder, op: BinOp, a: Value, c: Value) -> Result<CVal, String> {
@@ -3438,6 +4036,9 @@ pub fn emit_for(prog: &Program, target: crate::link::Target) -> Result<Vec<u8>, 
     if !diags.is_empty() {
         let msgs: Vec<String> = diags.iter().map(|d| format!("{}:{}: {}", d.line, d.col, d.message)).collect();
         return Err(format!("সিমান্টিক ত্রুটি:\n{}", msgs.join("\n")));
+    }
+    if let Some(decl) = prog.enums.iter().find(|decl| !decl.type_params.is_empty()) {
+        return Err(format!("নেটিভ কোডজেনে generic enum '{}' এখনো সমর্থিত নয়", decl.name.name));
     }
 
     let mut flag_builder = settings::builder();
@@ -3522,6 +4123,9 @@ pub fn emit_for(prog: &Program, target: crate::link::Target) -> Result<Vec<u8>, 
         ("kl_parse_num", &[ptr_ty], &[i64t]),
         ("kl_parse_dec", &[ptr_ty], &[f64t]),
         // লেখা
+        ("kl_str_char_at", &[ptr_ty, i64t], &[i64t]),
+        ("kl_char_from_num", &[i64t], &[i64t]),
+        ("kl_char_to_text", &[i64t], &[ptr_ty]),
         ("kl_str_concat", &[ptr_ty, ptr_ty], &[ptr_ty]),
         ("kl_str_cplen", &[ptr_ty], &[i64t]),
         ("kl_str_upper", &[ptr_ty], &[ptr_ty]),
@@ -3595,6 +4199,7 @@ pub fn emit_for(prog: &Program, target: crate::link::Target) -> Result<Vec<u8>, 
         ("kl_err_take", &[], &[ptr_ty]),
         ("kl_err_scratch", &[], &[ptr_ty]),
         ("kl_fail_div_zero", &[], &[]),
+        ("kl_match_fail", &[], &[]),
         // UI engine (M4)
         ("kl_ui_begin", &[], &[]),
         ("kl_ui_text", &[ptr_ty], &[]),
@@ -3713,11 +4318,14 @@ pub fn emit_for(prog: &Program, target: crate::link::Target) -> Result<Vec<u8>, 
         rt.insert(*name, declare_import(&mut module, name, params, rets)?);
     }
 
+    let enum_names: HashSet<String> = prog.enums.iter().map(|decl| decl.name.name.clone()).collect();
     let mut gen = Gen {
         module,
         ptr_ty,
         funcs: HashMap::new(),
         structs: HashMap::new(),
+        enum_names,
+        enums: HashMap::new(),
         consts: HashMap::new(),
         shared_consts: HashMap::new(),
         shared_const_order: Vec::new(),
@@ -3749,7 +4357,7 @@ pub fn emit_for(prog: &Program, target: crate::link::Target) -> Result<Vec<u8>, 
     };
 
     for sdecl in &prog.structs {
-        let fields: Vec<(String, Ty)> = sdecl.fields.iter().map(|(fid, fte)| (fid.name.clone(), resolve_type(fte))).collect();
+        let fields: Vec<(String, Ty)> = sdecl.fields.iter().map(|(fid, fte)| (fid.name.clone(), gen.resolve_type(fte))).collect();
         let mut dsig = gen.module.make_signature();
         dsig.params.push(AbiParam::new(gen.ptr_ty));
         let drop_id = gen
@@ -3762,11 +4370,39 @@ pub fn emit_for(prog: &Program, target: crate::link::Target) -> Result<Vec<u8>, 
             .map_err(|e| e.to_string())?;
         gen.structs.insert(sdecl.name.name.clone(), StructLayout { fields, drop_id, full_decref_id });
     }
+
+    for edecl in &prog.enums {
+        let variants: Vec<EnumVariantLayout> = edecl
+            .variants
+            .iter()
+            .enumerate()
+            .map(|(tag, (name, payload))| EnumVariantLayout {
+                name: name.name.clone(),
+                tag: tag as i64,
+                payload: payload.iter().map(|ty| gen.resolve_type(ty)).collect(),
+            })
+            .collect();
+        let max_payload = variants.iter().map(|variant| variant.payload.len()).max().unwrap_or(0);
+        let mut dsig = gen.module.make_signature();
+        dsig.params.push(AbiParam::new(gen.ptr_ty));
+        let drop_id = gen
+            .module
+            .declare_function(&mangle_enum_drop(&edecl.name.name), Linkage::Local, &dsig)
+            .map_err(|e| e.to_string())?;
+        let full_decref_id = gen
+            .module
+            .declare_function(&mangle_enum_full_decref(&edecl.name.name), Linkage::Local, &dsig)
+            .map_err(|e| e.to_string())?;
+        gen.enums.insert(edecl.name.name.clone(), EnumLayout { variants, max_payload, drop_id, full_decref_id });
+    }
+
     let field_types: Vec<Ty> = gen.structs.values().flat_map(|layout| layout.fields.iter().map(|(_, ty)| ty.clone())).collect();
     for ty in &field_types { gen.ensure_type_layouts(ty)?; }
+    let enum_payload_types: Vec<Ty> = gen.enums.values().flat_map(|layout| layout.variants.iter().flat_map(|variant| variant.payload.clone())).collect();
+    for ty in &enum_payload_types { gen.ensure_type_layouts(ty)?; }
 
     for c in &prog.consts {
-        let ty = resolve_type(&c.ty);
+        let ty = gen.resolve_type(&c.ty);
         gen.ensure_type_layouts(&ty)?;
         match ty {
             Ty::Shared(inner) => {
@@ -3787,8 +4423,8 @@ pub fn emit_for(prog: &Program, target: crate::link::Target) -> Result<Vec<u8>, 
     }
 
     for f in &prog.funcs {
-        let params: Vec<Ty> = f.params.iter().map(|p| resolve_type(&p.ty)).collect();
-        let ret = resolve_type(&f.ret);
+        let params: Vec<Ty> = f.params.iter().map(|p| gen.resolve_type(&p.ty)).collect();
+        let ret = gen.resolve_type(&f.ret);
         for ty in params.iter().chain(std::iter::once(&ret)) { gen.ensure_type_layouts(ty)?; }
         let sig = gen.make_signature(&params, &ret)?;
         let id = gen
@@ -3809,8 +4445,8 @@ pub fn emit_for(prog: &Program, target: crate::link::Target) -> Result<Vec<u8>, 
     // `FuncId` it finds, Local or Import alike.
     for eb in &prog.externs {
         for ef in &eb.funcs {
-            let params: Vec<Ty> = ef.params.iter().map(|p| resolve_type(&p.ty)).collect();
-            let ret = resolve_type(&ef.ret);
+            let params: Vec<Ty> = ef.params.iter().map(|p| gen.resolve_type(&p.ty)).collect();
+            let ret = gen.resolve_type(&ef.ret);
             for ty in params.iter().chain(std::iter::once(&ret)) { gen.ensure_type_layouts(ty)?; }
             let sig = gen.make_signature(&params, &ret)?;
             let id = gen
@@ -3853,6 +4489,11 @@ pub fn emit_for(prog: &Program, target: crate::link::Target) -> Result<Vec<u8>, 
     for name in &struct_names {
         gen.generate_struct_drop(name)?;
         gen.generate_struct_full_decref(name)?;
+    }
+    let enum_names: Vec<String> = gen.enums.keys().cloned().collect();
+    for name in &enum_names {
+        gen.generate_enum_drop(name)?;
+        gen.generate_enum_full_decref(name)?;
     }
 
     let product = gen.module.finish();

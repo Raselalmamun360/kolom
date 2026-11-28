@@ -99,6 +99,22 @@ fn struct_array_and_map_lvalues_can_be_updated() {
 }
 
 #[test]
+fn append_updates_array_fields() {
+    let src = r#"
+তথ্য সংগ্রহ { আইটেম: সংখ্যা[] }
+
+অ্যাপ {
+    ধরি ফল = সংগ্রহ([১])
+    যোগ_করো(ফল.আইটেম, ২)
+    যোগ_করো(ফল.আইটেম, ৩)
+    লেখো(ফল.আইটেম)
+}
+"#;
+
+    assert_eq!(run("append_array_field", src), "[1, 2, 3]\n");
+}
+
+#[test]
 fn map_values_keep_owning_struct_fields_alive() {
     let src = r#"
 তথ্য জেসন_মান { ট্যাগ: সংখ্যা, লেখা_মান: লেখা, তালিকা_মান: সংখ্যা[] }

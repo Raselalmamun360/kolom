@@ -134,6 +134,11 @@ pub extern "C" fn kl_fail_div_zero() {
     fail("শূন্য দিয়ে ভাগ করা যাবে না".to_string());
 }
 
+#[no_mangle]
+pub extern "C" fn kl_match_fail() {
+    fail("'মিলাও'-এর জন্য কোনো শাখা মেলেনি".to_string());
+}
+
 /// Eight zeroed bytes handed back by fallible accessors once they have failed,
 /// so generated code that loads the slot it was about to use reads a zero or
 /// null instead of dereferencing garbage. `kl_rc_incref` and the `*_decref`
@@ -1497,6 +1502,41 @@ pub extern "C" fn kl_str_slice(p: *mut u8, start: i64, end: i64) -> *mut u8 {
     let b = end.clamp(0, n) as usize;
     let out: String = if a < b { chars[a..b].iter().collect() } else { String::new() };
     str_from_rust(&out)
+}
+
+#[no_mangle]
+pub extern "C" fn kl_str_char_at(p: *mut u8, index: i64) -> i64 {
+    let s = json_str(unsafe { str_slice(p) });
+    let len = s.chars().count() as i64;
+    match s.chars().nth(index.max(0) as usize).filter(|_| index >= 0) {
+        Some(ch) if index < len => ch as u32 as i64,
+        _ => {
+            oob(index, len);
+            0
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn kl_char_from_num(value: i64) -> i64 {
+    match u32::try_from(value).ok().and_then(char::from_u32) {
+        Some(ch) => ch as u32 as i64,
+        None => {
+            fail(format!("{} কোনো বৈধ ইউনিকোড অক্ষর নয়", bn_digits(value)));
+            0
+        }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn kl_char_to_text(value: i64) -> *mut u8 {
+    match u32::try_from(value).ok().and_then(char::from_u32) {
+        Some(ch) => str_from_rust(&ch.to_string()),
+        None => {
+            fail(format!("{} কোনো বৈধ ইউনিকোড অক্ষর নয়", bn_digits(value)));
+            str_from_rust("")
+        }
+    }
 }
 
 #[no_mangle]

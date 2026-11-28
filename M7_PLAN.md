@@ -14,6 +14,7 @@
 
 ## Additional native codegen gap (complete)
 - [x] Support assignments to struct fields, array/map indices, and chained writable paths.
+- [x] Let `যোগ_করো(array_lvalue, item)` write growth-updated array pointers back to locals and container slots.
 
 ## Stage 3: Nested block expressions (complete)
 - [x] Parse standalone `{ ... }` block expressions.
@@ -21,11 +22,16 @@
 - [x] Preserve scope cleanup and owning values returned from nested blocks.
 
 ## Stage 4: Char type (done)
-- Ty::Ch, CVal::Ch added
-- Lit::Char supported
+- [x] Native scalar representation, literals, function arguments/returns, and comparisons.
+- [x] Unicode string indexing, `কোডে`/`অক্ষরে`, and text conversion.
 
-## Stage 5: Full build verification
-- Build selfhost/compiler/main.ক natively
-- Run and verify output matches interpreter
+## Native enum/match support (complete for non-generic enums)
+- [x] Construct tagged enum values and lower enum payload reads in variant and wildcard matches.
+- [x] Generate discriminant-aware drop callbacks for enums nested in structs, arrays, tuples, and shared cells.
+- [x] Support enum display and statement-form matches.
+- [x] Keep generic enums explicitly unsupported by native codegen until generic type substitution is implemented.
 
-## Current focus: Stage 5 — full build verification
+## Stage 5: Full build verification (complete)
+- [x] Build `selfhost/compiler/main.ক` natively and run the produced executable.
+- [x] Compare native output with both the interpreter and `kolom lex --stable` (637 records; byte-for-byte identical).
+- [x] Verify the self-hosted interpreter output matches `kolom lex --stable` (637 records).

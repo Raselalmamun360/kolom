@@ -58,3 +58,8 @@ fn golden_06_escapes() {
 fn golden_71_block_expr() {
     assert_matches_reference("71_block_expr");
 }
+
+#[test]
+fn golden_67_char_code() {
+    assert_matches_reference("67_char_code");
+}
