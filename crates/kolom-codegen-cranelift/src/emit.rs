@@ -1382,6 +1382,18 @@ impl Gen {
                         }
                     }
                 }
+                // module.func() — `system.argv()`, `file.read(path)`, etc.
+                // Parsed as Postfix(Ident(module), [Field(func), Call(args)]).
+                // Routes through lower_stdlib_call which handles both package
+                // functions (mangled `module::func` keys in self.funcs) and
+                // stdlib functions (match table on (module, item)).
+                if let ExprKind::Ident(id) = &base.kind {
+                    if suffixes.len() == 2 {
+                        if let [Suffix::Field(func_name), Suffix::Call(args, _)] = suffixes.as_slice() {
+                            return self.lower_stdlib_call(b, &id.name, &func_name.name, args, env);
+                        }
+                    }
+                }
                 Err("M3 codegen: এই postfix expression এখনো সমর্থিত নয়".into())
             }
             ExprKind::Qualified { module, name } => {
