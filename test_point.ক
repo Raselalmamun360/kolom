@@ -1,0 +1,13 @@
+তথ্য Point {
+    x: সংখ্যা,
+    y: সংখ্যা
+}
+
+ফাংশন createPoint(x: সংখ্যা, y: সংখ্যা) -> Point {
+    রিটার্ন Point(x, y)
+}
+
+অ্যাপ {
+    ধরি p = createPoint(3, 4)
+    লেখো(p.x)
+}
