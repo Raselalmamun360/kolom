@@ -469,14 +469,19 @@ pub extern "C" fn kl_arr_concat(a: *mut u8, b: *mut u8) -> *mut u8 {
     let la = kl_arr_len(a);
     let lb = kl_arr_len(b);
     let es = arr_elem_size(a);
-    let out = kl_arr_new(es, la + lb, arr_drop_addr(a));
+    let drop_elem = arr_drop_addr(a);
+    let out = kl_arr_new(es, la + lb, drop_elem);
     unsafe {
         std::ptr::copy_nonoverlapping(arr_data(a), arr_data(out), (la * es) as usize);
         std::ptr::copy_nonoverlapping(arr_data(b), arr_data(out).add((la * es) as usize), (lb * es) as usize);
         (out.add(8) as *mut i64).write(la + lb);
+        if drop_elem != 0 {
+            for i in 0..la + lb {
+                let elem = *(arr_data(out).add((i * es) as usize) as *const *mut u8);
+                kl_rc_incref(elem);
+            }
+        }
     }
-    // M2 simplification: doesn't incref owning elements it just copied by
-    // value — fine while only Num-element arrays are exercised.
     out
 }
 
@@ -1549,9 +1554,8 @@ pub extern "C" fn kl_str_reverse(p: *mut u8) -> *mut u8 {
 // key_kind: 0 = Txt (kl_str* key, compared by content), 1 = Num (i64 key).
 // Each entry is 16 bytes: [key: 8][value: 8]. Grows by doubling (unlike
 // arrays, map size isn't known upfront — every `m[k]=v` can be a new key).
-// M3 simplification: decref doesn't drop owned keys/values (leaks on freed
-// maps) — matches the array/concat leak precedent, not exercised by tests
-// that check correctness rather than memory usage.
+// Text keys are retained on insertion and released on deletion/final map
+// decref. Values still lack a type-aware drop callback and can leak.
 // ============================================================================
 
 const MAP_HEADER: usize = 32;
@@ -1664,6 +1668,9 @@ pub extern "C" fn kl_map_set_slot(p: *mut u8, key: i64, out_new_map: *mut *mut u
             (pp.add(16) as *mut i64).write(newcap);
         }
         let e = map_entry_ptr(pp, len);
+        if map_key_kind(pp) != 1 {
+            kl_rc_incref(key as *mut u8);
+        }
         (e as *mut i64).write(key);
         (e.add(8) as *mut i64).write(0);
         (pp.add(8) as *mut i64).write(len + 1);
@@ -1679,6 +1686,9 @@ pub extern "C" fn kl_map_delete(p: *mut u8, key: i64) {
         let e = map_entry_ptr(p, i);
         let ek = unsafe { *(e as *const i64) };
         if map_key_eq(p, ek, key) {
+            if map_key_kind(p) != 1 {
+                kl_str_decref(ek as *mut u8);
+            }
             for j in i..len - 1 {
                 unsafe {
                     let src = map_entry_ptr(p, j + 1);
@@ -1729,6 +1739,12 @@ pub extern "C" fn kl_map_decref(p: *mut u8) {
         let rc = p as *mut i64;
         *rc -= 1;
         if *rc <= 0 {
+            if map_key_kind(p) != 1 {
+                for i in 0..map_len(p) {
+                    let key = *(map_entry_ptr(p, i) as *const i64);
+                    kl_str_decref(key as *mut u8);
+                }
+            }
             let cap = map_cap(p);
             dealloc(p, Layout::from_size_align(MAP_HEADER + (cap as usize) * MAP_ENTRY, 8).unwrap());
         }

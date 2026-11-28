@@ -1130,7 +1130,9 @@ impl P {
             }
             Some(TokenKind::Ident(name)) => {
                 self.bump();
-                if self.at_op(".") {
+                if self.at_op(".")
+                    && matches!(self.t.get(self.p + 1).map(|t| &t.kind), Some(TokenKind::Ident(_)) | Some(TokenKind::Kw(_)))
+                {
                     self.bump();
                     let member = match self.kind().cloned() {
                         Some(TokenKind::Ident(n)) => Some((n, self.pos())),
@@ -1169,7 +1171,9 @@ impl P {
             // module share the name of the type it operates on.
             Some(TokenKind::Kw(k)) if PRIMITIVE_TYPES.contains(&k) => {
                 self.bump();
-                if self.at_op(".") {
+                if self.at_op(".")
+                    && matches!(self.t.get(self.p + 1).map(|t| &t.kind), Some(TokenKind::Ident(_)) | Some(TokenKind::Kw(_)))
+                {
                     self.bump();
                     let member = match self.kind().cloned() {
                         Some(TokenKind::Ident(n)) => Some((n, self.pos())),

@@ -175,8 +175,92 @@ pub fn sysroot() -> Option<PathBuf> {
 
 const RUNTIME_LIB_NAME: &str = "libkolom_runtime.a";
 
+fn component_is(path: &Path, name: &str) -> bool {
+    path.file_name()
+        .and_then(|part| part.to_str())
+        .is_some_and(|part| part.eq_ignore_ascii_case(name))
+}
+
+fn cargo_profile_dir(exe: &Path) -> Option<&Path> {
+    let parent = exe.parent()?;
+    let profile_dir = if component_is(parent, "deps") {
+        parent.parent()?
+    } else {
+        parent
+    };
+    if component_is(profile_dir, "debug") || component_is(profile_dir, "release") {
+        Some(profile_dir)
+    } else {
+        None
+    }
+}
+
+fn cargo_uses_target_dir(exe: &Path, target: Target) -> bool {
+    cargo_profile_dir(exe)
+        .and_then(Path::parent)
+        .is_some_and(|parent| component_is(parent, target.triple()))
+}
+
+fn runtime_profiles(exe: &Path) -> [&'static str; 2] {
+    match cargo_profile_dir(exe)
+        .and_then(|dir| dir.file_name())
+        .and_then(|part| part.to_str())
+    {
+        Some(profile) if profile.eq_ignore_ascii_case("debug") => ["debug", "release"],
+        _ => ["release", "debug"],
+    }
+}
+
+fn runtime_target_matches_rust_host(target: Target) -> bool {
+    match target {
+        Target::WindowsGnu => cfg!(all(
+            target_arch = "x86_64",
+            target_os = "windows",
+            target_env = "gnu"
+        )),
+        Target::LinuxMusl => cfg!(all(
+            target_arch = "x86_64",
+            target_os = "linux",
+            target_env = "musl"
+        )),
+        Target::AndroidArm64 => cfg!(all(target_arch = "aarch64", target_os = "android")),
+    }
+}
+
+fn runtime_candidates(
+    dir: &Path,
+    target: Target,
+    profile: &str,
+    target_specific_first: bool,
+    host_layout_available: bool,
+) -> Vec<PathBuf> {
+    let target_specific = dir
+        .join("target")
+        .join(target.triple())
+        .join(profile)
+        .join(RUNTIME_LIB_NAME);
+    let legacy_target_specific = dir
+        .join(target.triple())
+        .join(profile)
+        .join(RUNTIME_LIB_NAME);
+    if !host_layout_available {
+        return vec![target_specific, legacy_target_specific];
+    }
+
+    let host = dir.join("target").join(profile).join(RUNTIME_LIB_NAME);
+    let legacy_host = dir.join(profile).join(RUNTIME_LIB_NAME);
+    if target_specific_first {
+        vec![target_specific, host, legacy_target_specific, legacy_host]
+    } else {
+        vec![host, target_specific, legacy_host, legacy_target_specific]
+    }
+}
+
 /// Locates the Kolom runtime for `target`: sysroot first, then the cargo
-/// target directory (dev checkout).
+/// target directory (dev checkout). Cargo builds use separate `debug` and
+/// `release` archives; match the caller's profile and target-directory layout
+/// before considering the other profile, so debug tests don't link stale
+/// release artifacts from a previous build.
 ///
 /// A sysroot may hold runtimes for several targets, so each lives under its
 /// own triple directory; a bare `libkolom_runtime.a` at the sysroot root is
@@ -196,16 +280,22 @@ pub fn find_runtime_lib(target: Target) -> Option<PathBuf> {
         }
     }
     let exe = std::env::current_exe().ok()?;
+    let profiles = runtime_profiles(&exe);
+    let host_layout_available = runtime_target_matches_rust_host(target);
+    let target_specific_first = cargo_uses_target_dir(&exe, target) || !host_layout_available;
     let mut dir = exe.parent()?.to_path_buf();
     for _ in 0..4 {
-        for profile in ["release", "debug"] {
-            let p = dir.join("target").join(target.triple()).join(profile).join(RUNTIME_LIB_NAME);
-            if p.exists() {
-                return Some(p);
-            }
-            let p2 = dir.join(target.triple()).join(profile).join(RUNTIME_LIB_NAME);
-            if p2.exists() {
-                return Some(p2);
+        for profile in profiles {
+            for candidate in runtime_candidates(
+                &dir,
+                target,
+                profile,
+                target_specific_first,
+                host_layout_available,
+            ) {
+                if candidate.exists() {
+                    return Some(candidate);
+                }
             }
         }
         dir = dir.parent()?.to_path_buf();
@@ -593,4 +683,59 @@ pub fn link_executable_for(target: Target, obj_path: &Path, exe_path: &Path) -> 
 /// Links for the host platform.
 pub fn link_executable(obj_path: &Path, exe_path: &Path) -> Result<(), LinkError> {
     link_executable_for(Target::host(), obj_path, exe_path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn runtime_lookup_follows_cargo_profile_and_target_layout() {
+        let root = Path::new("workspace");
+        let host_debug_test = root
+            .join("target")
+            .join("debug")
+            .join("deps")
+            .join("tests.exe");
+        assert_eq!(runtime_profiles(&host_debug_test), ["debug", "release"]);
+        let host_target = Target::host();
+        let host_layout_available = runtime_target_matches_rust_host(host_target);
+        assert!(!cargo_uses_target_dir(&host_debug_test, host_target));
+        let preferred = runtime_candidates(
+            root,
+            host_target,
+            "debug",
+            !host_layout_available,
+            host_layout_available,
+        );
+        let expected = if host_layout_available {
+            root.join("target").join("debug").join(RUNTIME_LIB_NAME)
+        } else {
+            root.join("target")
+                .join(host_target.triple())
+                .join("debug")
+                .join(RUNTIME_LIB_NAME)
+        };
+        assert_eq!(preferred[0], expected);
+
+        let cross_target = match host_target {
+            Target::WindowsGnu => Target::LinuxMusl,
+            _ => Target::WindowsGnu,
+        };
+        let cross_release_test = root
+            .join("target")
+            .join(cross_target.triple())
+            .join("release")
+            .join("deps")
+            .join("tests.exe");
+        assert_eq!(runtime_profiles(&cross_release_test), ["release", "debug"]);
+        assert!(cargo_uses_target_dir(&cross_release_test, cross_target));
+        assert_eq!(
+            runtime_candidates(root, cross_target, "release", true, false)[0],
+            root.join("target")
+                .join(cross_target.triple())
+                .join("release")
+                .join(RUNTIME_LIB_NAME)
+        );
+    }
 }

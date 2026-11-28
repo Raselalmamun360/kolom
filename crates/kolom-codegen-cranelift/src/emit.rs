@@ -12,14 +12,12 @@
 //! Every Kolom value — scalar or heap pointer — now fits in exactly one
 //! Cranelift value (i64/f64/i8/pointer), which is why `Sym`/`CVal` dropped
 //! the two-value Txt representation M1 used. Heap-backed values (Txt/Arr/
-//! Shared/Struct) share a leading `rc: i64` header; see kolom-runtime for
-//! the actual heap layouts.
+//! Tuple/Shared/Struct) share a leading `rc: i64` header; see kolom-runtime
+//! for the actual heap layouts.
 //!
-//! Known M2 simplifications (documented, not exercised by golden tests):
-//! array elements of owning types (Arr<Txt> etc.) don't get increfed by
-//! `+`-concat; scope-exit decref is skipped on early return/break/continue
-//! (leaks rather than double-frees); struct-typed array/শেয়ার elements
-//! aren't supported yet.
+//! Known ownership simplifications: scope-exit decref is skipped on early
+//! return/break/continue (leaks rather than double-frees), and maps do not
+//! yet have type-aware callbacks for releasing owning values.
 
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{types, AbiParam, BlockArg, InstBuilder, Signature, StackSlotData, StackSlotKind, Type as ClifType, Value};
@@ -40,6 +38,7 @@ enum CVal {
     Bool(Value),
     Txt(Value),
     Arr(Value, Box<Ty>),
+    Tuple(Value, Vec<Ty>),
     Struct(Value, String),
     Enum(Value, String),
     Shared(Value, Box<Ty>),
@@ -49,7 +48,7 @@ enum CVal {
 
 fn cval_value(v: &CVal) -> Value {
     match v {
-        CVal::Num(x) | CVal::Dec(x) | CVal::Bool(x) | CVal::Txt(x) | CVal::Arr(x, _) | CVal::Shared(x, _) | CVal::Struct(x, _) | CVal::Enum(x, _) | CVal::Map(x, _, _) => *x,
+        CVal::Num(x) | CVal::Dec(x) | CVal::Bool(x) | CVal::Txt(x) | CVal::Arr(x, _) | CVal::Tuple(x, _) | CVal::Shared(x, _) | CVal::Struct(x, _) | CVal::Enum(x, _) | CVal::Map(x, _, _) => *x,
         CVal::Void => panic!("internal: void has no value"),
     }
 }
@@ -61,6 +60,7 @@ fn cval_ty(v: &CVal) -> Ty {
         CVal::Bool(_) => Ty::Bool,
         CVal::Txt(_) => Ty::Txt,
         CVal::Arr(_, t) => Ty::Arr(t.clone()),
+        CVal::Tuple(_, items) => Ty::Tuple(items.clone()),
         CVal::Shared(_, t) => Ty::Shared(t.clone()),
         CVal::Struct(_, n) => Ty::Struct(n.clone()),
         CVal::Enum(_, n) => Ty::Enum(n.clone()),
@@ -70,7 +70,15 @@ fn cval_ty(v: &CVal) -> Ty {
 }
 
 fn is_owning(ty: &Ty) -> bool {
-    matches!(ty, Ty::Txt | Ty::Arr(_) | Ty::Shared(_) | Ty::Struct(_) | Ty::Enum(_) | Ty::Map(_, _))
+    matches!(ty, Ty::Txt | Ty::Arr(_) | Ty::Tuple(_) | Ty::Shared(_) | Ty::Struct(_) | Ty::Enum(_) | Ty::Map(_, _))
+}
+
+fn tuple_layout_name(items: &[Ty]) -> String {
+    format!("$tuple${}", hex(&format!("{:?}", items)))
+}
+
+fn is_access_suffix(suffix: &Suffix) -> bool {
+    matches!(suffix, Suffix::Index(..) | Suffix::Field(_) | Suffix::TupleIndex(..))
 }
 
 /// Runtime entry points that can report a failure — the complete set of
@@ -231,7 +239,7 @@ fn resolve_type(te: &TypeExpr) -> Ty {
         // at the point layout is actually needed, same as এনাম/ফাংশন-টাইপ.
         TypeExpr::Generic(id, _) => Ty::Struct(id.name.clone()),
         // Tuple types not yet supported in codegen
-        TypeExpr::Tuple(_) => Ty::Struct("Tuple".to_string()),
+        TypeExpr::Tuple(items) => Ty::Tuple(items.iter().map(resolve_type).collect()),
         // Qualified types (module.TypeName) - treat as the type name for now
         TypeExpr::Qualified(_, name) => Ty::Struct(name.name.clone()),
     }
@@ -369,7 +377,7 @@ impl Gen {
     fn clif_types(&self, ty: &Ty) -> Result<Vec<ClifType>, String> {
         Ok(match ty {
             Ty::Null => vec![],
-            Ty::Num | Ty::Dec | Ty::Bool | Ty::Txt | Ty::Arr(_) | Ty::Shared(_) | Ty::Struct(_) | Ty::Enum(_) | Ty::Map(_, _) => vec![self.clif_ty_of(ty)],
+            Ty::Num | Ty::Dec | Ty::Bool | Ty::Txt | Ty::Arr(_) | Ty::Tuple(_) | Ty::Shared(_) | Ty::Struct(_) | Ty::Enum(_) | Ty::Map(_, _) => vec![self.clif_ty_of(ty)],
             other => return Err(format!("M3 codegen: টাইপ '{}' এখনো সমর্থিত নয়", other)),
         })
     }
@@ -394,12 +402,38 @@ impl Gen {
             Ty::Bool => CVal::Bool(v),
             Ty::Txt => CVal::Txt(v),
             Ty::Arr(inner) => CVal::Arr(v, inner.clone()),
+            Ty::Tuple(items) => CVal::Tuple(v, items.clone()),
             Ty::Shared(inner) => CVal::Shared(v, inner.clone()),
             Ty::Struct(name) => CVal::Struct(v, name.clone()),
             Ty::Enum(name) => CVal::Enum(v, name.clone()),
             Ty::Map(k, val) => CVal::Map(v, k.clone(), val.clone()),
             _ => unreachable!("M3 codegen: unsupported wrapped type"),
         }
+    }
+
+    fn ensure_type_layouts(&mut self, ty: &Ty) -> Result<(), String> {
+        match ty {
+            Ty::Tuple(items) => {
+                for item in items { self.ensure_type_layouts(item)?; }
+                let name = tuple_layout_name(items);
+                if !self.structs.contains_key(&name) {
+                    let mut sig = self.module.make_signature();
+                    sig.params.push(AbiParam::new(self.ptr_ty));
+                    let drop_id = self.module.declare_function(&mangle_drop(&name), Linkage::Local, &sig).map_err(|e| e.to_string())?;
+                    let full_decref_id = self.module.declare_function(&mangle_full_decref(&name), Linkage::Local, &sig).map_err(|e| e.to_string())?;
+                    let fields = items.iter().enumerate().map(|(idx, item)| (idx.to_string(), item.clone())).collect();
+                    self.structs.insert(name, StructLayout { fields, drop_id, full_decref_id });
+                }
+            }
+            Ty::Arr(inner) | Ty::Shared(inner) => self.ensure_type_layouts(inner)?,
+            Ty::Map(key, value) => { self.ensure_type_layouts(key)?; self.ensure_type_layouts(value)?; }
+            Ty::Func(params, ret) => {
+                for param in params { self.ensure_type_layouts(param)?; }
+                self.ensure_type_layouts(ret)?;
+            }
+            _ => {}
+        }
+        Ok(())
     }
 
     fn load_cval(&mut self, b: &mut FunctionBuilder, ty: &Ty, addr: Value, offset: i32) -> CVal {
@@ -442,6 +476,17 @@ impl Gen {
                 let f = self.module.declare_func_in_func(self.struct_decref, b.func);
                 b.ins().call(f, &[val, fc_const, drop_addr]);
             }
+            Ty::Tuple(items) => {
+                self.ensure_type_layouts(ty)?;
+                let name = tuple_layout_name(items);
+                let layout = self.structs.get(&name).cloned().expect("tuple layout registered");
+                let field_count = layout.fields.len() as i64;
+                let drop_fref = self.module.declare_func_in_func(layout.drop_id, b.func);
+                let drop_addr = b.ins().func_addr(self.ptr_ty, drop_fref);
+                let fc_const = b.ins().iconst(types::I64, field_count);
+                let f = self.module.declare_func_in_func(self.struct_decref, b.func);
+                b.ins().call(f, &[val, fc_const, drop_addr]);
+            }
             Ty::Map(_, _) => {
                 self.call_rt_void(b, "kl_map_decref", &[val]);
             }
@@ -466,6 +511,13 @@ impl Gen {
             }
             Ty::Shared(_) => {
                 let f = self.module.declare_func_in_func(self.shared_decref, b.func);
+                b.ins().func_addr(self.ptr_ty, f)
+            }
+            Ty::Tuple(items) => {
+                self.ensure_type_layouts(ty)?;
+                let name = tuple_layout_name(items);
+                let layout = self.structs.get(&name).cloned().expect("tuple layout registered");
+                let f = self.module.declare_func_in_func(layout.full_decref_id, b.func);
                 b.ins().func_addr(self.ptr_ty, f)
             }
             Ty::Struct(name) => {
@@ -549,6 +601,19 @@ impl Gen {
             b.ins().call(pushf, &[arr_ptr, addr]);
         }
         Ok(CVal::Arr(arr_ptr, Box::new(elem_ty)))
+    }
+
+    fn lower_tuple_lit(&mut self, b: &mut FunctionBuilder, elems: &[Expr], env: &mut Env) -> Result<CVal, String> {
+        let mut vals = Vec::with_capacity(elems.len());
+        for elem in elems { vals.push(self.lower_expr_for_binding(b, elem, env)?); }
+        let items: Vec<Ty> = vals.iter().map(cval_ty).collect();
+        self.ensure_type_layouts(&Ty::Tuple(items.clone()))?;
+        let count = b.ins().iconst(types::I64, items.len() as i64);
+        let newf = self.module.declare_func_in_func(self.struct_new, b.func);
+        let call = b.ins().call(newf, &[count]);
+        let ptr = b.inst_results(call)[0];
+        for (idx, val) in vals.iter().enumerate() { self.store_cval(b, val, ptr, (8 + idx * 8) as i32); }
+        Ok(CVal::Tuple(ptr, items))
     }
 
     fn lower_unary(&mut self, b: &mut FunctionBuilder, op: UnaryOp, inner: &Expr, env: &mut Env) -> Result<CVal, String> {
@@ -649,7 +714,16 @@ impl Gen {
     /// struct-construction args/array-literal elements).
     fn lower_expr_for_binding(&mut self, b: &mut FunctionBuilder, e: &Expr, env: &mut Env) -> Result<CVal, String> {
         let v = self.lower_expr(b, e, env)?;
-        if matches!(e.kind, ExprKind::Ident(_)) {
+        let is_borrowed = match &e.kind {
+            ExprKind::Ident(_) | ExprKind::Qualified { .. } => true,
+            ExprKind::Postfix(base, suffixes) => {
+                !suffixes.is_empty()
+                    && suffixes.iter().all(is_access_suffix)
+                    && matches!(base.kind, ExprKind::Ident(_) | ExprKind::Qualified { .. })
+            }
+            _ => false,
+        };
+        if is_borrowed {
             let ty = cval_ty(&v);
             if is_owning(&ty) {
                 self.emit_incref(b, cval_value(&v));
@@ -999,6 +1073,14 @@ impl Gen {
     /// Applies one `.N` tuple index suffix to an already-lowered base value.
     fn apply_tuple_index(&mut self, b: &mut FunctionBuilder, bv: CVal, idx: u32, _env: &mut Env) -> Result<CVal, String> {
         match bv {
+            CVal::Tuple(ptr, items) => {
+                let ty = items
+                    .get(idx as usize)
+                    .ok_or_else(|| format!("টাপল ইন্ডেক্স {} বাইরে", idx))?
+                    .clone();
+                self.ensure_type_layouts(&ty)?;
+                Ok(self.load_cval(b, &ty, ptr, (8 + idx as usize * 8) as i32))
+            }
             CVal::Struct(ptr, name) => {
                 // For tuple structs, we can use the same logic as field access
                 // by index. We need to know if this is a tuple type.
@@ -1041,7 +1123,7 @@ impl Gen {
                 let f = self.module.declare_func_in_func(self.print_text, b.func);
                 b.ins().call(f, &[txt]);
             }
-            v @ (CVal::Arr(..) | CVal::Struct(..) | CVal::Enum(..) | CVal::Map(..)) => {
+            v @ (CVal::Arr(..) | CVal::Tuple(..) | CVal::Struct(..) | CVal::Enum(..) | CVal::Map(..)) => {
                 let txt = self.lower_to_display_text(b, v)?;
                 let f = self.module.declare_func_in_func(self.print_text, b.func);
                 b.ins().call(f, &[txt]);
@@ -1053,7 +1135,7 @@ impl Gen {
 
     /// Renders `v` as a `kl_str`, the way `লেখো` displays it — matching the
     /// interpreter's `Display for Value`: `[e, e, ...]` for arrays,
-    /// `{"key": v, ...}` for structs and maps (a struct's fields are
+    /// `(e, e, ...)` for tuples, `{"key": v, ...}` for structs and maps (a struct's fields are
     /// rendered exactly like a map's entries, because the interpreter's own
     /// struct values *are* maps — there is no separate struct representation
     /// there), and no added quoting for `লেখা` at any nesting depth.
@@ -1085,6 +1167,7 @@ impl Gen {
                 let inner = self.load_cval(b, &inner_ty, payload_addr, 0);
                 self.lower_to_display_text(b, inner)?
             }
+            CVal::Tuple(ptr, items) => self.lower_tuple_display_text(b, ptr, &items)?,
             CVal::Struct(ptr, name) => self.lower_struct_display_text(b, ptr, &name)?,
             CVal::Enum(ptr, _) => ptr,
             CVal::Arr(ptr, elem_ty) => self.lower_arr_display_text(b, ptr, &elem_ty)?,
@@ -1113,6 +1196,18 @@ impl Gen {
             acc = self.call_rt(b, "kl_str_concat", &[acc, disp]);
         }
         let close = self.lit_str(b, "}")?;
+        Ok(self.call_rt(b, "kl_str_concat", &[acc, close]))
+    }
+
+    fn lower_tuple_display_text(&mut self, b: &mut FunctionBuilder, ptr: Value, items: &[Ty]) -> Result<Value, String> {
+        let mut acc = self.lit_str(b, "(")?;
+        for (idx, ty) in items.iter().enumerate() {
+            if idx > 0 { let sep = self.lit_str(b, ", ")?; acc = self.call_rt(b, "kl_str_concat", &[acc, sep]); }
+            let val = self.load_cval(b, ty, ptr, (8 + idx * 8) as i32);
+            let display = self.lower_to_display_text(b, val)?;
+            acc = self.call_rt(b, "kl_str_concat", &[acc, display]);
+        }
+        let close = self.lit_str(b, ")")?;
         Ok(self.call_rt(b, "kl_str_concat", &[acc, close]))
     }
 
@@ -1327,12 +1422,43 @@ impl Gen {
                         return self.lower_stdlib_call(b, &module.name, &name.name, args, env);
                     }
                 }
+                let call_prefix_len = match &base.kind {
+                    ExprKind::Ident(_) if matches!(suffixes.first(), Some(Suffix::Call(..))) => Some(1),
+                    ExprKind::Ident(_)
+                        if suffixes.len() >= 2
+                            && matches!(suffixes.first(), Some(Suffix::Field(_)))
+                            && matches!(suffixes.get(1), Some(Suffix::Call(..))) =>
+                    {
+                        Some(2)
+                    }
+                    ExprKind::Qualified { .. } if matches!(suffixes.first(), Some(Suffix::Call(..))) => Some(1),
+                    _ => None,
+                };
+                if let Some(prefix_len) = call_prefix_len {
+                    let rest = &suffixes[prefix_len..];
+                    if !rest.is_empty() && rest.iter().all(is_access_suffix) {
+                        let call = Expr {
+                            kind: ExprKind::Postfix(Box::new((**base).clone()), suffixes[..prefix_len].to_vec()),
+                            pos: e.pos,
+                        };
+                        let mut cur = self.lower_expr(b, &call, env)?;
+                        for suffix in rest {
+                            cur = match suffix {
+                                Suffix::Index(ix, _) => self.apply_index(b, cur, ix, env)?,
+                                Suffix::Field(fld) => self.apply_field(b, cur, fld)?,
+                                Suffix::TupleIndex(idx, _) => self.apply_tuple_index(b, cur, *idx, env)?,
+                                Suffix::Call(..) => unreachable!("filtered out by is_access_suffix"),
+                            };
+                        }
+                        return Ok(cur);
+                    }
+                }
                 // A run of one or more `[...]`/`.field` suffixes with no
                 // call among them — `arr[i]`, `s.field`, and their chains
                 // (`ম্যাট্রিক্স[i][j]`, `s.field[i]`, ...). Folds the base
                 // through each suffix in turn via `apply_index`/`apply_field`
                 // rather than re-lowering an intermediate `Expr` per step.
-                if !suffixes.is_empty() && suffixes.iter().all(|s| matches!(s, Suffix::Index(..) | Suffix::Field(_) | Suffix::TupleIndex(..))) {
+                if !suffixes.is_empty() && suffixes.iter().all(is_access_suffix) {
                     let mut cur = self.lower_expr(b, base, env)?;
                     for sfx in suffixes {
                         cur = match sfx {
@@ -1343,44 +1469,6 @@ impl Gen {
                         };
                     }
                     return Ok(cur);
-                }
-                // A call immediately followed by `.field`/`[i]` on its own
-                // result (`জেসন_ক্ষেত্র(v, "নাম").লেখা_মান`, `বিন্দু(3,4).ক`)
-                // — the branches above only match a call with *nothing*
-                // after it, or a run of Index/Field with *no* call at all,
-                // so this shape fell through to the "unsupported" error
-                // below even though a struct constructor or user function
-                // call is exactly as indexable/field-accessible as any other
-                // struct/array/map-producing expression. Only struct
-                // constructors and user functions are handled here (not the
-                // builtin names above, e.g. `লেখো(...)`/`শেয়ার_করো(...)`)
-                // since those are the only ones whose result is ever a
-                // struct/array/map worth chaining off of.
-                if let ExprKind::Ident(id) = &base.kind {
-                    if let Some(Suffix::Call(args, _)) = suffixes.first() {
-                        let rest = &suffixes[1..];
-                        if !rest.is_empty() && rest.iter().all(|s| matches!(s, Suffix::Index(..) | Suffix::Field(_) | Suffix::TupleIndex(..))) {
-                            let mut cur = if self.structs.contains_key(&id.name) {
-                                self.lower_struct_new(b, &id.name, args, env)?
-                            } else if self.funcs.contains_key(&id.name) {
-                                self.lower_call(b, &id.name, args, env)?
-                            } else {
-                                return Err(format!(
-                                    "M3 codegen: '{}()'-এর ফলাফলে ফিল্ড/ইনডেক্স অ্যাক্সেস সমর্থিত নয়",
-                                    id.name
-                                ));
-                            };
-                            for sfx in rest {
-                                cur = match sfx {
-                                    Suffix::Index(ix, _) => self.apply_index(b, cur, ix, env)?,
-                                    Suffix::Field(fld) => self.apply_field(b, cur, fld)?,
-                                    Suffix::TupleIndex(idx, _) => self.apply_tuple_index(b, cur, *idx, env)?,
-                                    Suffix::Call(..) => unreachable!("filtered out by the all() check above"),
-                                };
-                            }
-                            return Ok(cur);
-                        }
-                    }
                 }
                 // module.func() — `system.argv()`, `file.read(path)`, etc.
                 // Parsed as Postfix(Ident(module), [Field(func), Call(args)]).
@@ -1459,19 +1547,15 @@ impl Gen {
             ExprKind::Match(_) => Err(
                 "'মিলাও' এখনো নেটিভ কম্পাইলে (কলম বিল্ড) সমর্থিত নয় — আপাতত 'কলম চালাও' ব্যবহার করুন".into(),
             ),
-            ExprKind::Tuple(_) => Err("টাপল লিটারেল এখনো নেটিভ কম্পাইলে সমর্থিত নয়".into()),
+            ExprKind::Tuple(items) => self.lower_tuple_lit(b, items, env),
             ExprKind::Nested(_) => Err("ব্লক এক্সপ্রেশন এখনো নেটিভ কম্পাইলে সমর্থিত নয়".into()),
         }
     }
 
     fn lower_assign(&mut self, b: &mut FunctionBuilder, lv: &LValue, rhs: &Expr, env: &mut Env) -> Result<CVal, String> {
-        // Evaluate RHS first
-        let rv = self.lower_expr_for_binding(b, rhs, env)?;
-        
-        // For now, only support simple variable assignments
-        // Complex LHS (postfix chains) not yet supported in codegen
         match &lv.base.kind {
             ExprKind::Ident(id) => {
+                let rv = self.lower_expr_for_binding(b, rhs, env)?;
                 let sym = env.lookup(&id.name).ok_or_else(|| format!("অজানা ভ্যারিয়েবল '{}'", id.name))?;
                 if is_owning(&sym.ty) {
                     let old = b.use_var(sym.var);
@@ -1480,33 +1564,177 @@ impl Gen {
                 b.def_var(sym.var, cval_value(&rv));
                 Ok(rv)
             }
-            _ => Err("M3 codegen: জটিল বাম-পা প্রভাব এখনো নেটিভ কম্পাইলে সমর্থিত নয় — আপাতত 'কলম চালাও' ব্যবহার করুন".into()),
+            ExprKind::Qualified { module, name } => self.lower_field_assign(b, module, name, rhs, env),
+            ExprKind::Postfix(base, suffixes) => self.lower_postfix_assign(b, base, suffixes, rhs, env),
+            _ => Err("M3 codegen: এই assignment target নেটিভ কম্পাইলে সমর্থিত নয়".into()),
         }
     }
 
     fn lower_field_assign(&mut self, b: &mut FunctionBuilder, base_id: &Ident, fld: &Ident, rhs: &Expr, env: &mut Env) -> Result<CVal, String> {
         let sym = env.lookup(&base_id.name).ok_or_else(|| format!("অজানা ভ্যারিয়েবল '{}'", base_id.name))?;
-        let name = match &sym.ty {
-            Ty::Struct(n) => n.clone(),
-            _ => return Err("M2 codegen: '.' assign শুধু struct-এ প্রযোজ্য".into()),
-        };
-        let layout = self.structs.get(&name).cloned().ok_or_else(|| format!("অজানা struct '{}'", name))?;
-        let idx = layout
-            .fields
-            .iter()
-            .position(|(fname, _)| fname == &fld.name)
-            .ok_or_else(|| format!("'{}'-এ '{}' ফিল্ড নেই", name, fld.name))?;
-        let fty = layout.fields[idx].1.clone();
-        let ptr = b.use_var(sym.var);
-        let offset = (8 + idx * 8) as i32;
         let rv = self.lower_expr_for_binding(b, rhs, env)?;
+        let ptr = b.use_var(sym.var);
+        let (slot, fty) = match &sym.ty {
+            Ty::Struct(name) => {
+                let layout = self.structs.get(name).cloned().ok_or_else(|| format!("অজানা struct '{}'", name))?;
+                let idx = layout
+                    .fields
+                    .iter()
+                    .position(|(fname, _)| fname == &fld.name)
+                    .ok_or_else(|| format!("'{}'-এ '{}' ফিল্ড নেই", name, fld.name))?;
+                let offset = b.ins().iconst(self.ptr_ty, (8 + idx * 8) as i64);
+                let slot = b.ins().iadd(ptr, offset);
+                (slot, layout.fields[idx].1.clone())
+            }
+            Ty::Map(key_ty, val_ty) if **key_ty == Ty::Txt => {
+                let key = self.make_str(b, fld.name.as_bytes())?;
+                let key_bits = self.map_key_bits(b, &key)?;
+                let slot = self.lower_map_set_slot(b, ptr, key_bits, None, Some(sym.var))?;
+                (slot, (**val_ty).clone())
+            }
+            _ => return Err("M2 codegen: '.' assign শুধু struct বা ম্যাপে প্রযোজ্য".into()),
+        };
         if is_owning(&fty) {
-            let old = self.load_cval(b, &fty, ptr, offset);
+            let old = self.load_cval(b, &fty, slot, 0);
             let oldv = cval_value(&old);
             self.emit_decref(b, &fty, oldv)?;
         }
-        self.store_cval(b, &rv, ptr, offset);
+        self.store_cval(b, &rv, slot, 0);
         Ok(rv)
+    }
+
+    fn lower_postfix_assign(
+        &mut self,
+        b: &mut FunctionBuilder,
+        base: &Expr,
+        suffixes: &[Suffix],
+        rhs: &Expr,
+        env: &mut Env,
+    ) -> Result<CVal, String> {
+        if suffixes.is_empty() || !suffixes.iter().all(is_access_suffix) {
+            return Err("M3 codegen: কল বা খালি postfix assignment target হতে পারে না".into());
+        }
+
+        let rv = self.lower_expr_for_binding(b, rhs, env)?;
+        let mut cur = self.lower_expr(b, base, env)?;
+        let root_map_var = match (&base.kind, &cur) {
+            (ExprKind::Ident(id), CVal::Map(..)) => env.lookup(&id.name).map(|sym| sym.var),
+            _ => None,
+        };
+        let mut current_slot = None;
+
+        for (index, suffix) in suffixes.iter().enumerate() {
+            let is_last = index + 1 == suffixes.len();
+            let (slot, ty) = match (suffix, cur) {
+                (Suffix::Field(field), CVal::Struct(ptr, name)) => {
+                    let layout = self.structs.get(&name).cloned().ok_or_else(|| format!("অজানা struct '{}'", name))?;
+                    let field_index = layout
+                        .fields
+                        .iter()
+                        .position(|(field_name, _)| field_name == &field.name)
+                        .ok_or_else(|| format!("'{}'-এ '{}' ফিল্ড নেই", name, field.name))?;
+                    let offset = b.ins().iconst(self.ptr_ty, (8 + field_index * 8) as i64);
+                    (b.ins().iadd(ptr, offset), layout.fields[field_index].1.clone())
+                }
+                (Suffix::Index(ix, _), CVal::Arr(ptr, elem_ty)) => {
+                    let ix = self.lower_expr_num(b, ix, env)?;
+                    let get = self.module.declare_func_in_func(self.arr_get_ptr, b.func);
+                    let call = b.ins().call(get, &[ptr, ix]);
+                    let slot = b.inst_results(call)[0];
+                    self.maybe_poll(b);
+                    (slot, *elem_ty)
+                }
+                (Suffix::Index(ix, _), CVal::Map(ptr, _key_ty, val_ty)) => {
+                    let key = self.lower_expr(b, ix, env)?;
+                    let key_bits = self.map_key_bits(b, &key)?;
+                    let slot = if is_last {
+                        self.lower_map_set_slot(b, ptr, key_bits, current_slot, root_map_var)?
+                    } else {
+                        self.lower_map_find_slot(b, ptr, key_bits)?
+                    };
+                    (slot, *val_ty)
+                }
+                (Suffix::TupleIndex(tuple_index, _), CVal::Tuple(ptr, items)) => {
+                    let ty = items.get(*tuple_index as usize)
+                        .ok_or_else(|| format!("টাপল ইন্ডেক্স {} বাইরে", tuple_index))?.clone();
+                    let offset = b.ins().iconst(self.ptr_ty, (8 + *tuple_index as usize * 8) as i64);
+                    (b.ins().iadd(ptr, offset), ty)
+                }
+                (Suffix::TupleIndex(tuple_index, _), CVal::Struct(ptr, name)) => {
+                    let layout = self.structs.get(&name).cloned().ok_or_else(|| format!("অজানা struct '{}'", name))?;
+                    let ty = layout.fields.get(*tuple_index as usize)
+                        .ok_or_else(|| format!("টাপল ইন্ডেক্স {} বাইরে", tuple_index))?.1.clone();
+                    let offset = b.ins().iconst(self.ptr_ty, (8 + *tuple_index as usize * 8) as i64);
+                    (b.ins().iadd(ptr, offset), ty)
+                }
+                (Suffix::Field(_), _) => return Err("M3 codegen: '.' assign শুধু struct-এ প্রযোজ্য".into()),
+                (Suffix::Index(..), _) => return Err("M3 codegen: '[]' assign শুধু array বা ম্যাপে প্রযোজ্য".into()),
+                (Suffix::TupleIndex(..), _) => return Err("M3 codegen: tuple index assign শুধু tuple-এ প্রযোজ্য".into()),
+                (Suffix::Call(..), _) => unreachable!("filtered out by is_access_suffix"),
+            };
+
+            if is_last {
+                if is_owning(&ty) {
+                    let old = self.load_cval(b, &ty, slot, 0);
+                    self.emit_decref(b, &ty, cval_value(&old))?;
+                }
+                self.store_cval(b, &rv, slot, 0);
+                return Ok(rv);
+            }
+
+            cur = self.load_cval(b, &ty, slot, 0);
+            current_slot = Some(slot);
+        }
+
+        unreachable!("non-empty suffix list always writes at its last element")
+    }
+
+    fn lower_map_set_slot(
+        &mut self,
+        b: &mut FunctionBuilder,
+        map_ptr: Value,
+        key_bits: Value,
+        parent_slot: Option<Value>,
+        root_var: Option<Variable>,
+    ) -> Result<Value, String> {
+        if parent_slot.is_none() && root_var.is_none() {
+            return Err("M3 codegen: map assignment-এর জন্য পরিবর্তনযোগ্য map variable দরকার".into());
+        }
+        let out_slot = b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 8, 0));
+        let out_addr = b.ins().stack_addr(self.ptr_ty, out_slot, 0);
+        let value_slot = self.call_rt(b, "kl_map_set_slot", &[map_ptr, key_bits, out_addr]);
+        let updated_map = b.ins().load(self.ptr_ty, MemFlagsData::trusted(), out_addr, 0);
+        if let Some(parent_slot) = parent_slot {
+            b.ins().store(MemFlagsData::trusted(), updated_map, parent_slot, 0);
+        } else if let Some(root_var) = root_var {
+            b.def_var(root_var, updated_map);
+        }
+        Ok(value_slot)
+    }
+
+    fn lower_map_find_slot(&mut self, b: &mut FunctionBuilder, map_ptr: Value, key_bits: Value) -> Result<Value, String> {
+        let slot = self.call_rt(b, "kl_map_find", &[map_ptr, key_bits]);
+        let zero = b.ins().iconst(self.ptr_ty, 0);
+        let found = b.ins().icmp(IntCC::NotEqual, slot, zero);
+        let ok_blk = b.create_block();
+        let bad_blk = b.create_block();
+        let merge_blk = b.create_block();
+        b.append_block_param(merge_blk, self.ptr_ty);
+        b.ins().brif(found, ok_blk, &[], bad_blk, &[]);
+
+        b.switch_to_block(bad_blk);
+        b.seal_block(bad_blk);
+        self.call_rt_void(b, "kl_map_missing_key", &[]);
+        let scratch = self.call_rt(b, "kl_err_scratch", &[]);
+        b.ins().jump(merge_blk, &[BlockArg::Value(scratch)]);
+
+        b.switch_to_block(ok_blk);
+        b.seal_block(ok_blk);
+        b.ins().jump(merge_blk, &[BlockArg::Value(slot)]);
+
+        b.switch_to_block(merge_blk);
+        b.seal_block(merge_blk);
+        Ok(b.block_params(merge_blk)[0])
     }
 
     fn lower_expr_bool(&mut self, b: &mut FunctionBuilder, e: &Expr, env: &mut Env) -> Result<Value, String> {
@@ -2903,7 +3131,7 @@ impl Gen {
                 let z = b.ins().iconst(types::I8, 0);
                 b.ins().return_(&[z]);
             }
-            Ty::Txt | Ty::Arr(_) | Ty::Shared(_) | Ty::Struct(_) => {
+            Ty::Txt | Ty::Arr(_) | Ty::Tuple(_) | Ty::Shared(_) | Ty::Struct(_) => {
                 let z = b.ins().iconst(self.ptr_ty, 0);
                 b.ins().return_(&[z]);
             }
@@ -3494,13 +3722,13 @@ pub fn emit_for(prog: &Program, target: crate::link::Target) -> Result<Vec<u8>, 
             .map_err(|e| e.to_string())?;
         gen.structs.insert(sdecl.name.name.clone(), StructLayout { fields, drop_id, full_decref_id });
     }
-    for sdecl in &prog.structs {
-        gen.generate_struct_drop(&sdecl.name.name)?;
-        gen.generate_struct_full_decref(&sdecl.name.name)?;
-    }
+    let field_types: Vec<Ty> = gen.structs.values().flat_map(|layout| layout.fields.iter().map(|(_, ty)| ty.clone())).collect();
+    for ty in &field_types { gen.ensure_type_layouts(ty)?; }
 
     for c in &prog.consts {
-        match resolve_type(&c.ty) {
+        let ty = resolve_type(&c.ty);
+        gen.ensure_type_layouts(&ty)?;
+        match ty {
             Ty::Shared(inner) => {
                 let data_id = gen
                     .module
@@ -3521,6 +3749,7 @@ pub fn emit_for(prog: &Program, target: crate::link::Target) -> Result<Vec<u8>, 
     for f in &prog.funcs {
         let params: Vec<Ty> = f.params.iter().map(|p| resolve_type(&p.ty)).collect();
         let ret = resolve_type(&f.ret);
+        for ty in params.iter().chain(std::iter::once(&ret)) { gen.ensure_type_layouts(ty)?; }
         let sig = gen.make_signature(&params, &ret)?;
         let id = gen
             .module
@@ -3542,6 +3771,7 @@ pub fn emit_for(prog: &Program, target: crate::link::Target) -> Result<Vec<u8>, 
         for ef in &eb.funcs {
             let params: Vec<Ty> = ef.params.iter().map(|p| resolve_type(&p.ty)).collect();
             let ret = resolve_type(&ef.ret);
+            for ty in params.iter().chain(std::iter::once(&ret)) { gen.ensure_type_layouts(ty)?; }
             let sig = gen.make_signature(&params, &ret)?;
             let id = gen
                 .module
@@ -3578,6 +3808,12 @@ pub fn emit_for(prog: &Program, target: crate::link::Target) -> Result<Vec<u8>, 
         None => None,
     };
     gen.lower_main(main_id, app, build_ui)?;
+
+    let struct_names: Vec<String> = gen.structs.keys().cloned().collect();
+    for name in &struct_names {
+        gen.generate_struct_drop(name)?;
+        gen.generate_struct_full_decref(name)?;
+    }
 
     let product = gen.module.finish();
     product.object.write().map_err(|e| e.to_string())

@@ -2150,6 +2150,13 @@ impl Ck {
                         Suffix::TupleIndex(idx, pos) => {
                             callable = None;
                             cur = match cur {
+                                Ty::Tuple(items) => {
+                                    if let Some(item) = items.get(*idx as usize) { item.clone() }
+                                    else {
+                                        self.err(*pos, format!("টাপল ইন্ডেক্স {} বাইরে", idx));
+                                        Ty::Err
+                                    }
+                                }
                                 Ty::Struct(sname) => {
                                     // Check if it's a tuple struct (for now just return Unknown)
                                     self.err(
