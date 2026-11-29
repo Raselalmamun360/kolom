@@ -18,8 +18,11 @@ pub fn build_hello_object(out_path: &Path, text: &str) -> Result<(), Box<dyn Err
     let isa_builder = crate::link::isa_builder(crate::link::Target::host())?;
     let isa = isa_builder.finish(settings::Flags::new(flag_builder))?;
 
-    let obj_builder =
-        ObjectBuilder::new(isa, "kolom_hello", cranelift_module::default_libcall_names())?;
+    let obj_builder = ObjectBuilder::new(
+        isa,
+        "kolom_hello",
+        cranelift_module::default_libcall_names(),
+    )?;
     let mut module = ObjectModule::new(obj_builder);
     let ptr_ty = module.target_config().pointer_type();
 
@@ -59,7 +62,9 @@ pub fn build_hello_object(out_path: &Path, text: &str) -> Result<(), Box<dyn Err
         let local_print = module.declare_func_in_func(print_func_id, builder.func);
         let local_data = module.declare_data_in_func(data_id, builder.func);
         let data_ptr = builder.ins().symbol_value(ptr_ty, local_data);
-        let len = builder.ins().iconst(types::I64, text.as_bytes().len() as i64);
+        let len = builder
+            .ins()
+            .iconst(types::I64, text.as_bytes().len() as i64);
         let new_call = builder.ins().call(local_str_new, &[data_ptr, len]);
         let str_ptr = builder.inst_results(new_call)[0];
         builder.ins().call(local_print, &[str_ptr]);

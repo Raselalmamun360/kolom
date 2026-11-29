@@ -31,7 +31,10 @@ pub struct Scrollback {
 
 impl Scrollback {
     pub fn new() -> Self {
-        Scrollback { lines: vec![String::new()], max_lines: 5000 }
+        Scrollback {
+            lines: vec![String::new()],
+            max_lines: 5000,
+        }
     }
 
     /// Appends arbitrary text, which may embed `\n` and may be a partial
@@ -93,7 +96,9 @@ pub struct Utf8ChunkWriter {
 
 impl Utf8ChunkWriter {
     pub fn new() -> Self {
-        Utf8ChunkWriter { pending: Vec::new() }
+        Utf8ChunkWriter {
+            pending: Vec::new(),
+        }
     }
 
     /// Feeds raw bytes, returns whatever is now decodable as valid UTF-8. A
@@ -177,9 +182,13 @@ mod imp {
     use kolom_interp::LineInput;
     use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
     use windows_sys::Win32::Graphics::Gdi::*;
-    use windows_sys::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
+    use windows_sys::Win32::System::DataExchange::{
+        CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData,
+    };
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-    use windows_sys::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+    use windows_sys::Win32::System::Memory::{
+        GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE,
+    };
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL};
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
@@ -189,7 +198,10 @@ mod imp {
     const TOP_MARGIN: i32 = 6;
 
     fn env_ms(name: &str) -> Option<u32> {
-        std::env::var(name).ok().and_then(|v| v.trim().parse::<u32>().ok()).filter(|&v| v > 0)
+        std::env::var(name)
+            .ok()
+            .and_then(|v| v.trim().parse::<u32>().ok())
+            .filter(|&v| v > 0)
     }
 
     struct ConsoleWin {
@@ -265,7 +277,10 @@ mod imp {
                     y += cs.line_height;
                 }
                 if cs.waiting_for_input {
-                    let prompt: Vec<u16> = std::iter::once(b'>' as u16).chain(cs.inbuf.iter().copied()).chain(std::iter::once(0)).collect();
+                    let prompt: Vec<u16> = std::iter::once(b'>' as u16)
+                        .chain(cs.inbuf.iter().copied())
+                        .chain(std::iter::once(0))
+                        .collect();
                     draw_shaped(dc, &prompt, LEFT_MARGIN, y);
                 }
 
@@ -484,8 +499,15 @@ mod imp {
                 .and_then(|p| std::fs::read_to_string(p).ok())
                 .map(|s| s.lines().map(String::from).collect())
                 .unwrap_or_default();
-            let mut writer = ConsoleWriter { buf: Utf8ChunkWriter::new(), hwnd };
-            let mut input = ConsoleLineInput { hwnd, script, script_pos: 0 };
+            let mut writer = ConsoleWriter {
+                buf: Utf8ChunkWriter::new(),
+                hwnd,
+            };
+            let mut input = ConsoleLineInput {
+                hwnd,
+                script,
+                script_pos: 0,
+            };
 
             // Runs synchronously on this (the UI) thread; `পড়ো_লাইন` pumps
             // messages via the nested loop above, keeping the window alive
@@ -495,7 +517,10 @@ mod imp {
             let cs = console();
             match result {
                 Ok(()) => cs.scrollback.append("\n[প্রোগ্রাম শেষ হয়েছে]\n"),
-                Err(e) => cs.scrollback.append(&format!("\nরানটাইম ত্রুটি {}:{}: {}\n", e.line, e.col, e.message)),
+                Err(e) => cs.scrollback.append(&format!(
+                    "\nরানটাইম ত্রুটি {}:{}: {}\n",
+                    e.line, e.col, e.message
+                )),
             }
             if cs.follow_tail {
                 cs.scroll_top = cs.scrollback.bottom_top(viewport_rows(cs));
@@ -515,7 +540,10 @@ mod imp {
 
 #[cfg(not(windows))]
 pub fn run_console(_prog: &kolom_syntax::ast::Program, _argv: Vec<String>) -> std::io::Result<()> {
-    Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "কলম কনসোল শুধু Windows-এ সমর্থিত"))
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "কলম কনসোল শুধু Windows-এ সমর্থিত",
+    ))
 }
 
 #[cfg(windows)]
@@ -577,7 +605,10 @@ mod tests {
 
     #[test]
     fn cap_drops_oldest_lines() {
-        let mut sb = Scrollback { lines: vec![String::new()], max_lines: 5 };
+        let mut sb = Scrollback {
+            lines: vec![String::new()],
+            max_lines: 5,
+        };
         for i in 0..10 {
             sb.append(&format!("{}\n", i));
         }
@@ -648,7 +679,10 @@ mod tests {
         let mut buf: Vec<u16> = "😀".encode_utf16().collect();
         assert_eq!(buf.len(), 2);
         backspace_one_scalar(&mut buf);
-        assert!(buf.is_empty(), "must remove the whole pair, not strand a lone surrogate half");
+        assert!(
+            buf.is_empty(),
+            "must remove the whole pair, not strand a lone surrogate half"
+        );
     }
 
     #[test]

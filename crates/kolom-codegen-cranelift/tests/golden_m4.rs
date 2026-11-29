@@ -46,7 +46,10 @@ fn ui_dynamic_counter_rebuild() {
     let out = run_with(
         "ui_dynamic",
         src,
-        &[("KLOM_UI_AUTOCLOSE_MS", "1500"), ("KLOM_UI_SCRIPT_CLICKS", "0,0,1")],
+        &[
+            ("KLOM_UI_AUTOCLOSE_MS", "1500"),
+            ("KLOM_UI_SCRIPT_CLICKS", "0,0,1"),
+        ],
         None,
     );
     // clicks: button 0, button 0, button 1
@@ -78,13 +81,20 @@ fn ui_shared_cell_get_set() {
     let out = run_with(
         "ui_shared_cell",
         src,
-        &[("KLOM_UI_AUTOCLOSE_MS", "1200"), ("KLOM_UI_SCRIPT_CLICKS", "0,0,0")],
+        &[
+            ("KLOM_UI_AUTOCLOSE_MS", "1200"),
+            ("KLOM_UI_SCRIPT_CLICKS", "0,0,0"),
+        ],
         None,
     );
-    assert_eq!(out, "1
+    assert_eq!(
+        out,
+        "1
 2
 3
-", "মান/বসাও should thread state through three clicks: {out:?}");
+",
+        "মান/বসাও should thread state through three clicks: {out:?}"
+    );
 }
 
 /// Canvas + গ্রাফিক্স draw commands + টিক timer callback.
@@ -92,7 +102,10 @@ fn ui_shared_cell_get_set() {
 fn ui_graphics_canvas_tick() {
     let src = include_str!("../../kolom-cli/tests/golden/27_stdlib_graphics/main.ক");
     let out = run_with("ui_graphics", src, &[("KLOM_UI_AUTOCLOSE_MS", "900")], None);
-    assert!(out.contains("টিক"), "expected tick handler output, got: {out:?}");
+    assert!(
+        out.contains("টিক"),
+        "expected tick handler output, got: {out:?}"
+    );
 }
 
 /// গ্রাফিক্স keyboard/mouse polling (কী_চাপা_হলো/মাউস_ক্লিক_হলো/মাউস_x/y).

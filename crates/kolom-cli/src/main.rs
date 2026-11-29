@@ -1,4 +1,4 @@
-﻿use std::io::Write as _;
+use std::io::Write as _;
 use std::process::ExitCode;
 
 use kolom_lexer::{bn_num, format_error, lex};
@@ -44,7 +44,9 @@ fn main() -> ExitCode {
         }
         Some("new") | Some("নতুন") => cmd_new(args.get(1)),
         Some("edit") | Some("পাতা") => cmd_edit(args.get(1)),
-        Some("console") | Some("কনসোল") => cmd_console(args.get(1), args.get(2..).unwrap_or(&[])),
+        Some("console") | Some("কনসোল") => {
+            cmd_console(args.get(1), args.get(2..).unwrap_or(&[]))
+        }
         Some("add") | Some("যোগ") => cmd_add(&args[1..]),
         Some("install") | Some("ইনস্টল") => cmd_install(),
         Some("remove") | Some("মুছো") => cmd_remove(args.get(1)),
@@ -54,7 +56,7 @@ fn main() -> ExitCode {
             let file = args[1..].iter().find(|a| !a.starts_with("--"));
             cmd_lex(file, stable)
         }
-                Some("ast") => {
+        Some("ast") => {
             let stable = args.iter().any(|a| a == "--stable");
             let file = args[1..].iter().find(|a| !a.starts_with("--"));
             cmd_ast(file, stable)
@@ -207,8 +209,9 @@ fn cmd_console(path: Option<&String>, extra_args: &[String]) -> ExitCode {
 
 use kolom_cli::resolve_user_modules;
 
-
-fn check_program(path: Option<&String>) -> Result<(kolom_syntax::ast::Program, String, String), ExitCode> {
+fn check_program(
+    path: Option<&String>,
+) -> Result<(kolom_syntax::ast::Program, String, String), ExitCode> {
     let (src, file) = match read_source(path) {
         Ok(x) => x,
         Err(c) => return Err(c),
@@ -386,7 +389,10 @@ fn cmd_add(rest: &[String]) -> ExitCode {
     });
     manifest.dependencies.insert(
         name.clone(),
-        kolom_pkg::Dependency { git: url.clone(), reference: reference.clone() },
+        kolom_pkg::Dependency {
+            git: url.clone(),
+            reference: reference.clone(),
+        },
     );
     if let Err(e) = manifest.save(&cwd) {
         eprintln!("ত্রুটি: {}", e);
@@ -601,7 +607,7 @@ fn cmd_ast(path: Option<&String>, stable: bool) -> ExitCode {
         }
         return ExitCode::FAILURE;
     }
-        if stable {
+    if stable {
         print!("{}", stable_ast::dump(&prog));
     } else {
         println!("{:#?}", prog);
@@ -648,7 +654,7 @@ fn cmd_sema(path: Option<&String>, stable: bool) -> ExitCode {
     let sema_errs = kolom_sema::analyze(&prog);
     if !sema_errs.is_empty() {
         if stable {
-                        print!("{}", stable_ast::dump_errors("sema", &sema_errs));
+            print!("{}", stable_ast::dump_errors("sema", &sema_errs));
         } else {
             print_diags("ত্রুটি", &name, &sema_errs);
         }

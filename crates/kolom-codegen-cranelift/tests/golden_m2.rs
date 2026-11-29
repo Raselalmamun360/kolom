@@ -101,14 +101,32 @@ fn print_multi_field_containers() {
     let mut lines = out.lines();
 
     let struct_line = lines.next().expect("struct line");
-    assert!(struct_line.starts_with('{') && struct_line.ends_with('}'), "not object-shaped: {struct_line:?}");
-    assert!(struct_line.contains("\"নাম\": রহিম"), "missing নাম field: {struct_line:?}");
-    assert!(struct_line.contains("\"বয়স\": 25"), "missing বয়স field: {struct_line:?}");
+    assert!(
+        struct_line.starts_with('{') && struct_line.ends_with('}'),
+        "not object-shaped: {struct_line:?}"
+    );
+    assert!(
+        struct_line.contains("\"নাম\": রহিম"),
+        "missing নাম field: {struct_line:?}"
+    );
+    assert!(
+        struct_line.contains("\"বয়স\": 25"),
+        "missing বয়স field: {struct_line:?}"
+    );
 
     let map_line = lines.next().expect("map line");
-    assert!(map_line.starts_with('{') && map_line.ends_with('}'), "not object-shaped: {map_line:?}");
-    assert!(map_line.contains("\"ক\": 1"), "missing ক entry: {map_line:?}");
-    assert!(map_line.contains("\"খ\": 2"), "missing খ entry: {map_line:?}");
+    assert!(
+        map_line.starts_with('{') && map_line.ends_with('}'),
+        "not object-shaped: {map_line:?}"
+    );
+    assert!(
+        map_line.contains("\"ক\": 1"),
+        "missing ক entry: {map_line:?}"
+    );
+    assert!(
+        map_line.contains("\"খ\": 2"),
+        "missing খ entry: {map_line:?}"
+    );
 
     assert!(lines.next().is_none(), "unexpected extra output: {out:?}");
 }

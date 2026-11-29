@@ -27,7 +27,10 @@ const UI_EXAMPLES: &[&str] = &["07_গণক_অ্যাপ", "08_ক্যা�
 const ORDER_NONDETERMINISTIC: &[&str] = &["03_কেনাকাটার_তালিকা"];
 
 fn examples_root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..").join("examples")
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("..")
+        .join("..")
+        .join("examples")
 }
 
 fn kolom_exe() -> PathBuf {
@@ -71,7 +74,11 @@ fn console_examples_run_interpreted() {
             failures.push(format!("{name}: {}", String::from_utf8_lossy(&out.stderr)));
         }
     }
-    assert!(failures.is_empty(), "interpreted example(s) failed:\n{}", failures.join("\n"));
+    assert!(
+        failures.is_empty(),
+        "interpreted example(s) failed:\n{}",
+        failures.join("\n")
+    );
 }
 
 #[test]
@@ -82,7 +89,9 @@ fn console_examples_run_natively() {
             continue;
         }
         let name = dir.file_name().unwrap().to_string_lossy().into_owned();
-        let build_dir = std::env::temp_dir().join("kolom-examples-native").join(&name);
+        let build_dir = std::env::temp_dir()
+            .join("kolom-examples-native")
+            .join(&name);
         let _ = std::fs::remove_dir_all(&build_dir);
         std::fs::create_dir_all(&build_dir).unwrap();
         let src = build_dir.join("main.ক");
@@ -95,7 +104,10 @@ fn console_examples_run_natively() {
             .output()
             .unwrap_or_else(|e| panic!("{name}: failed to run kolom: {e}"));
         if !build.status.success() {
-            failures.push(format!("{name}: build failed: {}", String::from_utf8_lossy(&build.stderr)));
+            failures.push(format!(
+                "{name}: build failed: {}",
+                String::from_utf8_lossy(&build.stderr)
+            ));
             continue;
         }
         let exe = String::from_utf8_lossy(&build.stdout).trim().to_string();
@@ -104,10 +116,18 @@ fn console_examples_run_natively() {
             .output()
             .unwrap_or_else(|e| panic!("{name}: failed to run produced exe {exe}: {e}"));
         if !run.status.success() {
-            failures.push(format!("{name}: exe exited {:?}: {}", run.status.code(), String::from_utf8_lossy(&run.stderr)));
+            failures.push(format!(
+                "{name}: exe exited {:?}: {}",
+                run.status.code(),
+                String::from_utf8_lossy(&run.stderr)
+            ));
         }
     }
-    assert!(failures.is_empty(), "native example(s) failed:\n{}", failures.join("\n"));
+    assert!(
+        failures.is_empty(),
+        "native example(s) failed:\n{}",
+        failures.join("\n")
+    );
 }
 
 /// Console examples must give byte-identical output on both backends — the
@@ -121,7 +141,10 @@ fn console_examples_agree_between_backends() {
             continue;
         }
 
-        let interp_dir = std::env::temp_dir().join("kolom-examples-parity").join(&name).join("interp");
+        let interp_dir = std::env::temp_dir()
+            .join("kolom-examples-parity")
+            .join(&name)
+            .join("interp");
         let _ = std::fs::remove_dir_all(&interp_dir);
         std::fs::create_dir_all(&interp_dir).unwrap();
         let interp_src = interp_dir.join("main.ক");
@@ -133,7 +156,10 @@ fn console_examples_agree_between_backends() {
             .output()
             .unwrap_or_else(|e| panic!("{name}: interpreted run failed: {e}"));
 
-        let native_dir = std::env::temp_dir().join("kolom-examples-parity").join(&name).join("native");
+        let native_dir = std::env::temp_dir()
+            .join("kolom-examples-parity")
+            .join(&name)
+            .join("native");
         let _ = std::fs::remove_dir_all(&native_dir);
         std::fs::create_dir_all(&native_dir).unwrap();
         let native_src = native_dir.join("main.ক");
@@ -148,7 +174,10 @@ fn console_examples_agree_between_backends() {
             continue; // already reported by console_examples_run_natively
         }
         let exe = String::from_utf8_lossy(&build.stdout).trim().to_string();
-        let native_out = Command::new(&exe).current_dir(&native_dir).output().unwrap();
+        let native_out = Command::new(&exe)
+            .current_dir(&native_dir)
+            .output()
+            .unwrap();
 
         // `09_গ্রেড_বিশ্লেষক` prints `সময়.বর্তমান_তারিখ_লেখা()` — the current
         // wall-clock second. The interpreted and native runs launch as two
@@ -161,16 +190,28 @@ fn console_examples_agree_between_backends() {
             String::from_utf8_lossy(b)
                 .replace("\r\n", "\n")
                 .lines()
-                .map(|l| if l.starts_with("তারিখ:") { "তারিখ: <সময়>" } else { l })
+                .map(|l| {
+                    if l.starts_with("তারিখ:") {
+                        "তারিখ: <সময়>"
+                    } else {
+                        l
+                    }
+                })
                 .collect::<Vec<_>>()
                 .join("\n")
         };
         let (a, c) = (norm(&interp_out.stdout), norm(&native_out.stdout));
         if a != c {
-            mismatches.push(format!("{name}:\n  interpreted: {a:?}\n  native:      {c:?}"));
+            mismatches.push(format!(
+                "{name}:\n  interpreted: {a:?}\n  native:      {c:?}"
+            ));
         }
     }
-    assert!(mismatches.is_empty(), "backend output mismatch:\n{}", mismatches.join("\n\n"));
+    assert!(
+        mismatches.is_empty(),
+        "backend output mismatch:\n{}",
+        mismatches.join("\n\n")
+    );
 }
 
 /// The two UI examples aren't run here (they open a real window), but they
@@ -200,5 +241,9 @@ fn ui_examples_compile() {
             failures.push(format!("{name}: {diags:?}"));
         }
     }
-    assert!(failures.is_empty(), "UI example(s) failed to compile:\n{}", failures.join("\n"));
+    assert!(
+        failures.is_empty(),
+        "UI example(s) failed to compile:\n{}",
+        failures.join("\n")
+    );
 }

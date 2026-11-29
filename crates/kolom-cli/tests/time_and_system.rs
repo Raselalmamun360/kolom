@@ -42,11 +42,20 @@ fn assert_time_output(out: &str) {
     let lines: Vec<&str> = out.lines().collect();
     assert_eq!(lines.len(), 8, "expected 8 lines, got: {out:?}");
 
-    let ms: i64 = lines[0].trim().parse().unwrap_or_else(|_| panic!("not a number: {:?}", lines[0]));
+    let ms: i64 = lines[0]
+        .trim()
+        .parse()
+        .unwrap_or_else(|_| panic!("not a number: {:?}", lines[0]));
     assert!(ms > 1_700_000_000_000, "epoch ms implausibly small: {ms}");
 
-    let year: i64 = lines[1].trim().parse().unwrap_or_else(|_| panic!("not a number: {:?}", lines[1]));
-    assert!((2024..=2100).contains(&year), "year out of plausible range: {year}");
+    let year: i64 = lines[1]
+        .trim()
+        .parse()
+        .unwrap_or_else(|_| panic!("not a number: {:?}", lines[1]));
+    assert!(
+        (2024..=2100).contains(&year),
+        "year out of plausible range: {year}"
+    );
 
     let month: i64 = lines[2].trim().parse().unwrap();
     assert!((1..=12).contains(&month), "month out of range: {month}");
@@ -64,13 +73,41 @@ fn assert_time_output(out: &str) {
     assert!((0..=59).contains(&second), "second out of range: {second}");
 
     let formatted = lines[7];
-    assert_eq!(formatted.len(), 19, "unexpected timestamp format: {formatted:?}");
-    assert_eq!(&formatted[4..5], "-", "unexpected timestamp format: {formatted:?}");
-    assert_eq!(&formatted[7..8], "-", "unexpected timestamp format: {formatted:?}");
-    assert_eq!(&formatted[10..11], " ", "unexpected timestamp format: {formatted:?}");
-    assert_eq!(&formatted[13..14], ":", "unexpected timestamp format: {formatted:?}");
-    assert_eq!(&formatted[16..17], ":", "unexpected timestamp format: {formatted:?}");
-    assert_eq!(&formatted[0..4], &year.to_string(), "date string's year should match সময়.বছর()");
+    assert_eq!(
+        formatted.len(),
+        19,
+        "unexpected timestamp format: {formatted:?}"
+    );
+    assert_eq!(
+        &formatted[4..5],
+        "-",
+        "unexpected timestamp format: {formatted:?}"
+    );
+    assert_eq!(
+        &formatted[7..8],
+        "-",
+        "unexpected timestamp format: {formatted:?}"
+    );
+    assert_eq!(
+        &formatted[10..11],
+        " ",
+        "unexpected timestamp format: {formatted:?}"
+    );
+    assert_eq!(
+        &formatted[13..14],
+        ":",
+        "unexpected timestamp format: {formatted:?}"
+    );
+    assert_eq!(
+        &formatted[16..17],
+        ":",
+        "unexpected timestamp format: {formatted:?}"
+    );
+    assert_eq!(
+        &formatted[0..4],
+        &year.to_string(),
+        "date string's year should match সময়.বছর()"
+    );
 }
 
 #[test]
@@ -78,8 +115,16 @@ fn time_interpreted() {
     let dir = workdir("time-interp");
     let src = dir.join("main.ক");
     std::fs::write(&src, TIME_SRC).unwrap();
-    let out = Command::new(kolom_exe()).arg("চালাও").arg(&src).output().expect("failed to run kolom");
-    assert!(out.status.success(), "কলম চালাও failed:\n{}", String::from_utf8_lossy(&out.stderr));
+    let out = Command::new(kolom_exe())
+        .arg("চালাও")
+        .arg(&src)
+        .output()
+        .expect("failed to run kolom");
+    assert!(
+        out.status.success(),
+        "কলম চালাও failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     assert_time_output(&String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"));
 }
 
@@ -88,15 +133,26 @@ fn time_native() {
     let dir = workdir("time-native");
     let src = dir.join("main.ক");
     std::fs::write(&src, TIME_SRC).unwrap();
-    let build = Command::new(kolom_exe()).arg("বিল্ড").arg(&src).output().expect("failed to run kolom");
+    let build = Command::new(kolom_exe())
+        .arg("বিল্ড")
+        .arg(&src)
+        .output()
+        .expect("failed to run kolom");
     assert!(
         build.status.success(),
         "কলম বিল্ড failed — সময় should build on the native backend:\n{}",
         String::from_utf8_lossy(&build.stderr)
     );
     let exe = String::from_utf8_lossy(&build.stdout).trim().to_string();
-    let run = Command::new(&exe).output().expect("failed to run produced exe");
-    assert!(run.status.success(), "produced exe exited {:?}:\n{}", run.status.code(), String::from_utf8_lossy(&run.stderr));
+    let run = Command::new(&exe)
+        .output()
+        .expect("failed to run produced exe");
+    assert!(
+        run.status.success(),
+        "produced exe exited {:?}:\n{}",
+        run.status.code(),
+        String::from_utf8_lossy(&run.stderr)
+    );
     assert_time_output(&String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"));
 }
 
@@ -130,7 +186,11 @@ fn system_args_and_env_interpreted() {
         .env("KLOM_TIME_SYS_TEST_VAR", "যাচাই-মান")
         .output()
         .expect("failed to run kolom");
-    assert!(out.status.success(), "কলম চালাও failed:\n{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "কলম চালাও failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     assert_sys_output(&String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"));
 }
 
@@ -139,8 +199,16 @@ fn system_args_and_env_native() {
     let dir = workdir("sys-native");
     let src = dir.join("main.ক");
     std::fs::write(&src, SYS_SRC).unwrap();
-    let build = Command::new(kolom_exe()).arg("বিল্ড").arg(&src).output().expect("failed to run kolom");
-    assert!(build.status.success(), "কলম বিল্ড failed:\n{}", String::from_utf8_lossy(&build.stderr));
+    let build = Command::new(kolom_exe())
+        .arg("বিল্ড")
+        .arg(&src)
+        .output()
+        .expect("failed to run kolom");
+    assert!(
+        build.status.success(),
+        "কলম বিল্ড failed:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
     let exe = String::from_utf8_lossy(&build.stdout).trim().to_string();
     let run = Command::new(&exe)
         .arg("প্রথম")
@@ -148,6 +216,11 @@ fn system_args_and_env_native() {
         .env("KLOM_TIME_SYS_TEST_VAR", "যাচাই-মান")
         .output()
         .expect("failed to run produced exe");
-    assert!(run.status.success(), "produced exe exited {:?}:\n{}", run.status.code(), String::from_utf8_lossy(&run.stderr));
+    assert!(
+        run.status.success(),
+        "produced exe exited {:?}:\n{}",
+        run.status.code(),
+        String::from_utf8_lossy(&run.stderr)
+    );
     assert_sys_output(&String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"));
 }

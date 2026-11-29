@@ -189,10 +189,7 @@ pub struct LValue {
 pub enum ExprKind {
     Lit(Lit),
     Ident(Ident),
-    Qualified {
-        module: Ident,
-        name: Ident,
-    },
+    Qualified { module: Ident, name: Ident },
     Unary(UnaryOp, Box<Expr>),
     Postfix(Box<Expr>, Vec<Suffix>),
     Binary(BinOp, Box<Expr>, Box<Expr>),

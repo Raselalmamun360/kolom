@@ -1,0 +1,12 @@
+// Test extern function support in interpreter
+ইম্পোর্ট লেখা
+
+এক্সটার্ন "C" {
+    ফাংশন kl_print_num(সংখ্যা v) -> ফাঁকা
+    ফাংশন kl_print_text(লেখা s) -> ফাঁকা
+}
+
+অ্যাপ {
+    kl_print_num(৪২)
+    kl_print_text("Hello from extern!")
+}

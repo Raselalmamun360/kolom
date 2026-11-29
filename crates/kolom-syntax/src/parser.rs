@@ -1,19 +1,21 @@
-﻿use kolom_lexer::{NumTok, Token, TokenKind};
+use kolom_lexer::{NumTok, Token, TokenKind};
 use std::rc::Rc;
 
 use crate::ast::*;
 
-const PRIMITIVE_TYPES: &[&str] = &[
-    "সংখ্যা",
-    "দশমিক",
-    "লেখা",
-    "বুলিয়ান",
-    "অক্ষর",
-    "ফাঁকা",
-];
+const PRIMITIVE_TYPES: &[&str] = &["সংখ্যা", "দশমিক", "লেখা", "বুলিয়ান", "অক্ষর", "ফাঁকা"];
 
 const WIDGETS: &[&str] = &[
-    "টেক্সট", "বাটন", "ইনপুট", "ছবি", "সারি", "কলাম", "কার্ড", "ডায়ালগ", "স্ক্রল", "ক্যানভাস",
+    "টেক্সট",
+    "বাটন",
+    "ইনপুট",
+    "ছবি",
+    "সারি",
+    "কলাম",
+    "কার্ড",
+    "ডায়ালগ",
+    "স্ক্রল",
+    "ক্যানভাস",
 ];
 
 const CONTAINER_WIDGETS: &[&str] = &["সারি", "কলাম", "কার্ড", "ডায়ালগ", "স্ক্রল"];
@@ -260,7 +262,8 @@ impl P {
             let before = self.p;
             if self.at_kw("ইম্পোর্ট") {
                 self.bump();
-                if let Some(id) = self.expect_member_name("'ইম্পোর্ট'-এর পরে মডিউলের নাম") {
+                if let Some(id) = self.expect_member_name("'ইম্পোর্ট'-এর পরে মডিউলের নাম")
+                {
                     prog.imports.push(id);
                 }
                 self.end_stmt();
@@ -370,7 +373,8 @@ impl P {
         }
         if !self.at_op(">") {
             loop {
-                match self.expect_ident("টাইপ-প্যারামিটারের নাম") {
+                match self.expect_ident("টাইপ-প্যারামিটারের নাম")
+                {
                     Some(p) => params.push(p),
                     None => break,
                 }
@@ -425,7 +429,11 @@ impl P {
                 // Continue loop
             }
         }
-        Some(StructDecl { name, type_params, fields })
+        Some(StructDecl {
+            name,
+            type_params,
+            fields,
+        })
     }
 
     fn parse_enum_decl(&mut self) -> Option<EnumDecl> {
@@ -478,7 +486,11 @@ impl P {
                 // Continue loop
             }
         }
-        Some(EnumDecl { name, type_params, variants })
+        Some(EnumDecl {
+            name,
+            type_params,
+            variants,
+        })
     }
 
     fn parse_fn(&mut self) -> FuncDecl {
@@ -498,28 +510,49 @@ impl P {
                     // Peek ahead: if after parsing a type, we see an identifier or keyword, it's typed
                     // If we see `)` or `,`, it's untyped (the "type" was actually the name)
                     let ty = self.parse_type();
-                    let next_is_param_name = matches!(self.kind(), Some(TokenKind::Ident(_)) | Some(TokenKind::Kw(_)));
+                    let next_is_param_name = matches!(
+                        self.kind(),
+                        Some(TokenKind::Ident(_)) | Some(TokenKind::Kw(_))
+                    );
                     let is_terminator = self.at_op(")") || self.at_op(",");
                     let pname = if next_is_param_name && !is_terminator {
                         // Typed parameter: consume the parameter name (Ident or keyword)
                         match self.kind().cloned() {
                             Some(TokenKind::Ident(name)) => {
                                 self.bump();
-                                Ident { name, pos: self.pos() }
+                                Ident {
+                                    name,
+                                    pos: self.pos(),
+                                }
                             }
                             Some(TokenKind::Kw(k)) => {
                                 self.bump();
-                                Ident { name: k.to_string(), pos: self.pos() }
+                                Ident {
+                                    name: k.to_string(),
+                                    pos: self.pos(),
+                                }
                             }
-                            _ => Ident { name: "ত্রুটি".to_string(), pos: self.pos() },
+                            _ => Ident {
+                                name: "ত্রুটি".to_string(),
+                                pos: self.pos(),
+                            },
                         }
                     } else {
                         // Untyped parameter: the parsed "type" was actually the parameter name
                         let name_ident = match &ty {
                             TypeExpr::Named(id) => id.clone(),
-                            _ => Ident { name: "ত্রুটি".to_string(), pos: self.pos() },
+                            _ => Ident {
+                                name: "ত্রুটি".to_string(),
+                                pos: self.pos(),
+                            },
                         };
-                        params.push(Param { ty: TypeExpr::Named(Ident { name: "অজানা".to_string(), pos: name_ident.pos }), name: name_ident });
+                        params.push(Param {
+                            ty: TypeExpr::Named(Ident {
+                                name: "অজানা".to_string(),
+                                pos: name_ident.pos,
+                            }),
+                            name: name_ident,
+                        });
                         if !self.eat_op(",") {
                             break;
                         }
@@ -587,15 +620,19 @@ impl P {
             }
             let fname = self
                 .expect_ident("'ফাংশন'-এর পরে নাম")
-                .unwrap_or_else(|| Ident { name: "ত্রুটি".to_string(), pos: self.pos() });
+                .unwrap_or_else(|| Ident {
+                    name: "ত্রুটি".to_string(),
+                    pos: self.pos(),
+                });
             let mut params = Vec::new();
             if self.expect_op("(") {
                 if !self.at_op(")") {
                     loop {
                         let ty = self.parse_type();
-                        let pname = self
-                            .expect_ident("প্যারামিটারের নাম")
-                            .unwrap_or_else(|| Ident { name: "ত্রুটি".to_string(), pos: self.pos() });
+                        let pname = self.expect_ident("প্যারামিটারের নাম").unwrap_or_else(|| Ident {
+                            name: "ত্রুটি".to_string(),
+                            pos: self.pos(),
+                        });
                         params.push(Param { ty, name: pname });
                         if !self.eat_op(",") {
                             break;
@@ -610,7 +647,11 @@ impl P {
             self.eat_op("->");
             let ret = self.parse_type();
             self.end_stmt();
-            funcs.push(ExternFn { name: fname, params, ret });
+            funcs.push(ExternFn {
+                name: fname,
+                params,
+                ret,
+            });
         }
         Some(ExternBlock { abi, pos, funcs })
     }
@@ -665,7 +706,8 @@ impl P {
     fn parse_stmt_inner(&mut self) -> Stmt {
         if self.at_kw("ধরি") {
             self.bump();
-            let name = match self.expect_ident("'ধরি'-এর পরে ভ্যারিয়েবলের নাম") {
+            let name = match self.expect_ident("'ধরি'-এর পরে ভ্যারিয়েবলের নাম")
+            {
                 Some(n) => n,
                 None => {
                     self.recover_stmt();
@@ -778,14 +820,19 @@ impl P {
                 return Stmt::Nested(Block { stmts: vec![] });
             }
             self.expect_op("(");
-            let err_var = match self.expect_ident("ত্রুটি ভ্যারিয়েবলের নাম") {
+            let err_var = match self.expect_ident("ত্রুটি ভ্যারিয়েবলের নাম")
+            {
                 Some(n) => n,
                 None => return Stmt::Nested(Block { stmts: vec![] }),
             };
             self.expect_op(")");
             let handler = self.parse_block();
             self.end_stmt();
-            return Stmt::TryCatch(TryCatchStmt { body, err_var, handler });
+            return Stmt::TryCatch(TryCatchStmt {
+                body,
+                err_var,
+                handler,
+            });
         } else if self.at_kw("মিলাও") {
             let ms = self.parse_match_stmt();
             self.end_stmt();
@@ -915,7 +962,12 @@ impl P {
             self.bump();
             let rhs = self.parse_assign();
             return Expr {
-                kind: ExprKind::Assign(Box::new(LValue { base: Box::new(lhs) }), Box::new(rhs)),
+                kind: ExprKind::Assign(
+                    Box::new(LValue {
+                        base: Box::new(lhs),
+                    }),
+                    Box::new(rhs),
+                ),
                 pos,
             };
         }
@@ -936,7 +988,12 @@ impl P {
                     pos,
                 };
                 return Expr {
-                    kind: ExprKind::Assign(Box::new(LValue { base: Box::new(lhs) }), Box::new(combined)),
+                    kind: ExprKind::Assign(
+                        Box::new(LValue {
+                            base: Box::new(lhs),
+                        }),
+                        Box::new(combined),
+                    ),
                     pos,
                 };
             }
@@ -988,11 +1045,7 @@ impl P {
     }
 
     fn parse_eq(&mut self) -> Expr {
-        self.binary_ladder(
-            P::parse_rel,
-            &[("==", BinOp::Eq), ("!=", BinOp::Neq)],
-            &[],
-        )
+        self.binary_ladder(P::parse_rel, &[("==", BinOp::Eq), ("!=", BinOp::Neq)], &[])
     }
 
     fn parse_rel(&mut self) -> Expr {
@@ -1077,9 +1130,14 @@ impl P {
                 } else if let Some(TokenKind::Ident(fname)) = self.kind().cloned() {
                     let fpos = self.pos();
                     self.bump();
-                    sfx.push(Suffix::Field(Ident { name: fname, pos: fpos }));
+                    sfx.push(Suffix::Field(Ident {
+                        name: fname,
+                        pos: fpos,
+                    }));
                 } else {
-                    self.diag_here("'.'-এর পরে ফিল্ডের নাম বা টাপল ইন্ডেক্স (০, ১, ...) প্রত্যাশিত".to_string());
+                    self.diag_here(
+                        "'.'-এর পরে ফিল্ডের নাম বা টাপল ইন্ডেক্স (০, ১, ...) প্রত্যাশিত".to_string(),
+                    );
                     break;
                 }
             } else {
@@ -1131,14 +1189,15 @@ impl P {
             Some(TokenKind::Ident(name)) => {
                 self.bump();
                 if self.at_op(".")
-                    && matches!(self.t.get(self.p + 1).map(|t| &t.kind), Some(TokenKind::Ident(_)) | Some(TokenKind::Kw(_)))
+                    && matches!(
+                        self.t.get(self.p + 1).map(|t| &t.kind),
+                        Some(TokenKind::Ident(_)) | Some(TokenKind::Kw(_))
+                    )
                 {
                     self.bump();
                     let member = match self.kind().cloned() {
                         Some(TokenKind::Ident(n)) => Some((n, self.pos())),
-                        Some(TokenKind::Kw(k)) => {
-                            Some((k.to_string(), self.pos()))
-                        }
+                        Some(TokenKind::Kw(k)) => Some((k.to_string(), self.pos())),
                         _ => None,
                     };
                     if let Some((name2, pos2)) = member {
@@ -1172,22 +1231,29 @@ impl P {
             Some(TokenKind::Kw(k)) if PRIMITIVE_TYPES.contains(&k) => {
                 self.bump();
                 if self.at_op(".")
-                    && matches!(self.t.get(self.p + 1).map(|t| &t.kind), Some(TokenKind::Ident(_)) | Some(TokenKind::Kw(_)))
+                    && matches!(
+                        self.t.get(self.p + 1).map(|t| &t.kind),
+                        Some(TokenKind::Ident(_)) | Some(TokenKind::Kw(_))
+                    )
                 {
                     self.bump();
                     let member = match self.kind().cloned() {
                         Some(TokenKind::Ident(n)) => Some((n, self.pos())),
-                        Some(TokenKind::Kw(k2)) => {
-                            Some((k2.to_string(), self.pos()))
-                        }
+                        Some(TokenKind::Kw(k2)) => Some((k2.to_string(), self.pos())),
                         _ => None,
                     };
                     if let Some((name2, pos2)) = member {
                         self.bump();
                         return Expr {
                             kind: ExprKind::Qualified {
-                                module: Ident { name: k.to_string(), pos },
-                                name: Ident { name: name2, pos: pos2 },
+                                module: Ident {
+                                    name: k.to_string(),
+                                    pos,
+                                },
+                                name: Ident {
+                                    name: name2,
+                                    pos: pos2,
+                                },
                             },
                             pos,
                         };
@@ -1206,7 +1272,10 @@ impl P {
             Some(TokenKind::Kw(k)) => {
                 self.bump();
                 Expr {
-                    kind: ExprKind::Ident(Ident { name: k.to_string(), pos }),
+                    kind: ExprKind::Ident(Ident {
+                        name: k.to_string(),
+                        pos,
+                    }),
                     pos,
                 }
             }
@@ -1319,7 +1388,11 @@ impl P {
             }
         }
         Expr {
-            kind: ExprKind::Match(MatchExpr { pos, scrutinee, arms }),
+            kind: ExprKind::Match(MatchExpr {
+                pos,
+                scrutinee,
+                arms,
+            }),
             pos,
         }
     }
@@ -1360,7 +1433,11 @@ impl P {
                 }
             }
         }
-        MatchStmt { pos, scrutinee, arms }
+        MatchStmt {
+            pos,
+            scrutinee,
+            arms,
+        }
     }
 
     /// Parse a match arm body — either a block `{ ... }` or a single statement.
@@ -1396,37 +1473,48 @@ impl P {
         }
         // Check for qualified pattern: module.Variant(payload)
         if let Some(TokenKind::Ident(mod_name)) = self.kind().cloned() {
-            if self.t.get(self.p + 1).map(|t| matches!(t.kind, TokenKind::Op("."))) == Some(true) {
+            if self
+                .t
+                .get(self.p + 1)
+                .map(|t| matches!(t.kind, TokenKind::Op(".")))
+                == Some(true)
+            {
                 // Qualified pattern: module.Variant
                 self.bump(); // consume module name
                 self.bump(); // consume '.'
-let variant_name = match self.kind().cloned() {
-                        Some(TokenKind::Ident(name)) => {
+                let variant_name = match self.kind().cloned() {
+                    Some(TokenKind::Ident(name)) => {
+                        self.bump();
+                        name
+                    }
+                    Some(TokenKind::Kw(name)) => {
+                        self.bump();
+                        name.to_string()
+                    }
+                    _ => {
+                        self.diag_here("প্যাটার্নে ভ্যারিয়েন্টের নাম প্রত্যাশিত".to_string());
+                        if !self.at_eof() {
                             self.bump();
-                            name
                         }
-                        Some(TokenKind::Kw(name)) => {
-                            self.bump();
-                            name.to_string()
-                        }
-                        _ => {
-                            self.diag_here("প্যাটার্নে ভ্যারিয়েন্টের নাম প্রত্যাশিত".to_string());
-                            if !self.at_eof() {
-                                self.bump();
-                            }
-                            return Pattern::Wildcard(pos);
-                        }
-                    };
+                        return Pattern::Wildcard(pos);
+                    }
+                };
                 let mut binds = Vec::new();
                 if self.eat_op("(") {
                     if !self.at_op(")") {
                         loop {
-                            if self.at_kw("_") || (matches!(self.kind(), Some(TokenKind::Ident(n)) if n == "_")) {
+                            if self.at_kw("_")
+                                || (matches!(self.kind(), Some(TokenKind::Ident(n)) if n == "_"))
+                            {
                                 let _pos = self.pos();
                                 self.bump();
-                                binds.push(Ident { name: "_".to_string(), pos: _pos });
+                                binds.push(Ident {
+                                    name: "_".to_string(),
+                                    pos: _pos,
+                                });
                             } else {
-                                match self.expect_ident("প্যাটার্নে বাইন্ডিং নাম") {
+                                match self.expect_ident("প্যাটার্নে বাইন্ডিং নাম")
+                                {
                                     Some(b) => binds.push(b),
                                     None => break,
                                 }
@@ -1439,8 +1527,14 @@ let variant_name = match self.kind().cloned() {
                     self.expect_op(")");
                 }
                 return Pattern::Qualified {
-                    module: Ident { name: mod_name, pos },
-                    variant: Ident { name: variant_name, pos },
+                    module: Ident {
+                        name: mod_name,
+                        pos,
+                    },
+                    variant: Ident {
+                        name: variant_name,
+                        pos,
+                    },
                     binds,
                     pos,
                 };
@@ -1471,12 +1565,18 @@ let variant_name = match self.kind().cloned() {
         if self.eat_op("(") {
             if !self.at_op(")") {
                 loop {
-                    if self.at_kw("_") || (matches!(self.kind(), Some(TokenKind::Ident(n)) if n == "_")) {
+                    if self.at_kw("_")
+                        || (matches!(self.kind(), Some(TokenKind::Ident(n)) if n == "_"))
+                    {
                         let _pos = self.pos();
                         self.bump();
-                        binds.push(Ident { name: "_".to_string(), pos: _pos });
+                        binds.push(Ident {
+                            name: "_".to_string(),
+                            pos: _pos,
+                        });
                     } else {
-                        match self.expect_ident("প্যাটার্নে বাইন্ডিং নাম") {
+                        match self.expect_ident("প্যাটার্নে বাইন্ডিং নাম")
+                        {
                             Some(b) => binds.push(b),
                             None => break,
                         }
@@ -1489,7 +1589,10 @@ let variant_name = match self.kind().cloned() {
             self.expect_op(")");
         }
         Pattern::Variant {
-            name: Ident { name: variant_name, pos },
+            name: Ident {
+                name: variant_name,
+                pos,
+            },
             binds,
             pos,
         }
@@ -1540,7 +1643,10 @@ let variant_name = match self.kind().cloned() {
         };
         let mut ty = base;
         while self.at_op("[") {
-            if matches!(self.t.get(self.p + 1).map(|t| &t.kind), Some(TokenKind::Op("]"))) {
+            if matches!(
+                self.t.get(self.p + 1).map(|t| &t.kind),
+                Some(TokenKind::Op("]"))
+            ) {
                 self.bump();
                 self.bump();
                 ty = TypeExpr::Array(Box::new(ty));
@@ -1579,11 +1685,17 @@ let variant_name = match self.kind().cloned() {
                 let use_angle = self.eat_op("<");
                 let use_square = if !use_angle { self.eat_op("[") } else { false };
                 if !use_angle && !use_square {
-                    return TypeExpr::Named(Ident { name: "ম্যাপ".into(), pos });
+                    return TypeExpr::Named(Ident {
+                        name: "ম্যাপ".into(),
+                        pos,
+                    });
                 }
                 let key_ty = self.parse_type();
                 if !self.expect_op(",") {
-                    return TypeExpr::Named(Ident { name: "ম্যাপ".into(), pos });
+                    return TypeExpr::Named(Ident {
+                        name: "ম্যাপ".into(),
+                        pos,
+                    });
                 }
                 let val_ty = self.parse_type();
                 if use_angle {
@@ -1595,12 +1707,18 @@ let variant_name = match self.kind().cloned() {
             }
             Some(TokenKind::Kw(k)) if PRIMITIVE_TYPES.contains(&k) => {
                 self.bump();
-                TypeExpr::Named(Ident { name: k.to_string(), pos })
+                TypeExpr::Named(Ident {
+                    name: k.to_string(),
+                    pos,
+                })
             }
             Some(TokenKind::Kw(k)) => {
                 // Allow any keyword as a type name (custom types can shadow keywords)
                 self.bump();
-                TypeExpr::Named(Ident { name: k.to_string(), pos })
+                TypeExpr::Named(Ident {
+                    name: k.to_string(),
+                    pos,
+                })
             }
             Some(TokenKind::Ident(name)) => {
                 self.bump();
@@ -1622,7 +1740,10 @@ let variant_name = match self.kind().cloned() {
                             self.expect_op(">");
                             return TypeExpr::Generic(Ident { name: name2, pos }, args);
                         }
-                        return TypeExpr::Qualified(Ident { name, pos }, Ident { name: name2, pos });
+                        return TypeExpr::Qualified(
+                            Ident { name, pos },
+                            Ident { name: name2, pos },
+                        );
                     }
                 }
                 if self.at_op("<") {
@@ -1646,7 +1767,10 @@ let variant_name = match self.kind().cloned() {
                 if !self.at_eof() {
                     self.bump();
                 }
-                TypeExpr::Named(Ident { name: "ত্রুটি".into(), pos })
+                TypeExpr::Named(Ident {
+                    name: "ত্রুটি".into(),
+                    pos,
+                })
             }
         }
     }
@@ -1704,7 +1828,10 @@ mod widget_name_tests {
     #[test]
     fn container_widgets_are_widgets() {
         for c in CONTAINER_WIDGETS {
-            assert!(WIDGETS.contains(c), "container widget {c:?} missing from WIDGETS");
+            assert!(
+                WIDGETS.contains(c),
+                "container widget {c:?} missing from WIDGETS"
+            );
         }
     }
 }
@@ -1725,7 +1852,10 @@ mod top_level_recovery_tests {
     #[test]
     fn top_level_dhori_is_rejected_without_spinning() {
         let (tokens, lex_errors) = kolom_lexer::lex("ধরি x = ৫\nঅ্যাপ {\n    লেখো(\"ক\")\n}\n");
-        assert!(lex_errors.is_empty(), "unexpected lex errors: {lex_errors:?}");
+        assert!(
+            lex_errors.is_empty(),
+            "unexpected lex errors: {lex_errors:?}"
+        );
         let (program, diags) = parse(tokens);
         assert!(
             diags.iter().any(|d| d.message.contains("শীর্ষ-স্তরে")),
@@ -1742,10 +1872,15 @@ mod top_level_recovery_tests {
     fn desync_before_a_top_level_dhori_still_terminates() {
         let source = "ফাংশন f(এস্ট.প্রোগ্রাম<লেখা prog) -> লেখা {\n    ধরি s = \"\"\n    রিটার্ন s\n}\nধরি orphan = ১\nঅ্যাপ {\n}\n";
         let (tokens, lex_errors) = kolom_lexer::lex(source);
-        assert!(lex_errors.is_empty(), "unexpected lex errors: {lex_errors:?}");
+        assert!(
+            lex_errors.is_empty(),
+            "unexpected lex errors: {lex_errors:?}"
+        );
         let (program, diags) = parse(tokens);
         assert!(!diags.is_empty(), "the syntax errors must be reported");
-        assert!(program.app.is_some(), "the 'অ্যাপ' after the malformed declarations must parse");
+        assert!(
+            program.app.is_some(),
+            "the 'অ্যাপ' after the malformed declarations must parse"
+        );
     }
 }
-

@@ -1,4 +1,4 @@
-﻿use std::collections::HashMap;
+use std::collections::HashMap;
 
 use kolom_lexer::bn_num;
 
@@ -55,7 +55,9 @@ pub fn stdlib_lookup(module: &str, item: &str) -> Option<StdSig> {
         ("গণিত", "কোসাইন") => Fn(vec![d()], d()),
         ("গণিত", "ট্যান") => Fn(vec![d()], d()),
         ("গণিত", "হাইপারবোলিক_সাইন") => Fn(vec![d()], d()),
-        ("গণিত", "হাইপারবোলিক_কোসাইন") => Fn(vec![d()], d()),
+        ("গণিত", "হাইপারবোলিক_কোসাইন") => {
+            Fn(vec![d()], d())
+        }
         ("গণিত", "হাইপারবোলিক_ট্যান") => Fn(vec![d()], d()),
         ("গণিত", "আর্কসাইন") => Fn(vec![d()], d()),
         ("গণিত", "আর্কোকোসাইন") => Fn(vec![d()], d()),
@@ -64,7 +66,9 @@ pub fn stdlib_lookup(module: &str, item: &str) -> Option<StdSig> {
         ("গণিত", "হাইপো") => Fn(vec![d(), d()], d()),
         ("গণিত", "রেডিয়ানে") => Fn(vec![d()], d()),
         ("গণিত", "ডিগ্রিতে") => Fn(vec![d()], d()),
-        ("গণিত", "রৈখিক_ইন্টারপোলেশন") => Fn(vec![d(), d(), d()], d()),
+        ("গণিত", "রৈখিক_ইন্টারপোলেশন") => {
+            Fn(vec![d(), d(), d()], d())
+        }
         // `লগ` is base ten, the way an unmarked "log" is read in Bangladeshi
         // schooling; the natural logarithm is spelled out. It used to be the
         // other way round, which quietly returned ln to anyone who wrote what
@@ -143,24 +147,40 @@ pub fn stdlib_lookup(module: &str, item: &str) -> Option<StdSig> {
         // before this signature is consulted. Placeholder সংখ্যা[] entries
         // exist so the names are still *found* when they appear outside a
         // call, same reasoning as `গণিত`'s overloaded entries above.
-        ("র‍্যান্ডম", "এলোমেলো_পছন্দ") => Fn(vec![Ty::Arr(Box::new(i()))], i()),
-        ("র‍্যান্ডম", "এলোমেলো_মিশ্রণ") => Fn(vec![Ty::Arr(Box::new(i()))], Ty::Arr(Box::new(i()))),
+        ("র‍্যান্ডম", "এলোমেলো_পছন্দ") => {
+            Fn(vec![Ty::Arr(Box::new(i()))], i())
+        }
+        ("র‍্যান্ডম", "এলোমেলো_মিশ্রণ") => {
+            Fn(vec![Ty::Arr(Box::new(i()))], Ty::Arr(Box::new(i())))
+        }
 
         ("ফাইলসিস্টেম", "ফাইল_আছে") => Fn(vec![s()], b()),
-        ("ফাইলসিস্টেম", "ডিরেক্টরি_আছে") => Fn(vec![s()], b()),
-        ("ফাইলসিস্টেম", "ডিরেক্টরি_বানাও") => Fn(vec![s()], n()),
+        ("ফাইলসিস্টেম", "ডিরেক্টরি_আছে") => {
+            Fn(vec![s()], b())
+        }
+        ("ফাইলসিস্টেম", "ডিরেক্টরি_বানাও") => {
+            Fn(vec![s()], n())
+        }
         // ফাইল-শুধু (ডিরেক্টরির উপর ব্যর্থ হয়) — রিকার্সিভ ডিলিটের জন্য
         // আলাদা, স্পষ্ট নাম `ডিরেক্টরি_মুছো` (নিচে), যাতে ভুলে গোটা ট্রি
         // মুছে না যায়।
         ("ফাইলসিস্টেম", "মুছো") => Fn(vec![s()], n()),
-        ("ফাইলসিস্টেম", "ডিরেক্টরি_মুছো") => Fn(vec![s()], n()),
+        ("ফাইলসিস্টেম", "ডিরেক্টরি_মুছো") => {
+            Fn(vec![s()], n())
+        }
         ("ফাইলসিস্টেম", "তালিকা") => Fn(vec![s()], sa()),
         ("ফাইলসিস্টেম", "কপি") => Fn(vec![s(), s()], n()),
-        ("ফাইলসিস্টেম", "ডিরেক্টরি_কপি") => Fn(vec![s(), s()], n()),
+        ("ফাইলসিস্টেম", "ডিরেক্টরি_কপি") => {
+            Fn(vec![s(), s()], n())
+        }
         ("ফাইলসিস্টেম", "সরাও") => Fn(vec![s(), s()], n()),
         ("ফাইলসিস্টেম", "আকার") => Fn(vec![s()], i()),
-        ("ফাইলসিস্টেম", "পরিবর্তনের_সময়") => Fn(vec![s()], i()),
-        ("ফাইলসিস্টেম", "বর্তমান_ডিরেক্টরি") => Fn(vec![], s()),
+        ("ফাইলসিস্টেম", "পরিবর্তনের_সময়") => {
+            Fn(vec![s()], i())
+        }
+        ("ফাইলসিস্টেম", "বর্তমান_ডিরেক্টরি") => {
+            Fn(vec![], s())
+        }
 
         ("পাথ", "জোড়ো") => Fn(vec![s(), s()], s()),
         ("পাথ", "ফাইলনাম") => Fn(vec![s()], s()),
@@ -181,14 +201,17 @@ pub fn stdlib_lookup(module: &str, item: &str) -> Option<StdSig> {
         // NOTE: map operations are global builtins (`ম্যাপ_তৈরি`,
         // `চাবি_গুলো`, `আছে_কি`, `চাবি_মুছো`), not members of a `ম্যাপ`
         // module — `ম্যাপ` is a type keyword and is not importable.
-
         ("গ্রাফিক্স", "রঙ") => Fn(vec![i(), i(), i()], n()),
         ("গ্রাফিক্স", "বিন্দু") => Fn(vec![i(), i()], n()),
         ("গ্রাফিক্স", "রেখা") => Fn(vec![i(), i(), i(), i()], n()),
         ("গ্রাফিক্স", "আয়ত") => Fn(vec![i(), i(), i(), i()], n()),
-        ("গ্রাফিক্স", "ভরাট_আয়ত") => Fn(vec![i(), i(), i(), i()], n()),
+        ("গ্রাফিক্স", "ভরাট_আয়ত") => {
+            Fn(vec![i(), i(), i(), i()], n())
+        }
         ("গ্রাফিক্স", "বৃত্ত") => Fn(vec![i(), i(), i()], n()),
-        ("গ্রাফিক্স", "ভরাট_বৃত্ত") => Fn(vec![i(), i(), i()], n()),
+        ("গ্রাফিক্স", "ভরাট_বৃত্ত") => {
+            Fn(vec![i(), i(), i()], n())
+        }
         ("গ্রাফিক্স", "লেখা") => Fn(vec![i(), i(), s()], n()),
         ("গ্রাফিক্স", "ফন্ট") => Fn(vec![s(), i()], n()),
         // উপবৃত্ত/আর্ক/সেক্টর — বৃত্ত/ভরাট_বৃত্তের rx==ry বিশেষ ক্ষেত্রের
@@ -196,11 +219,19 @@ pub fn stdlib_lookup(module: &str, item: &str) -> Option<StdSig> {
         // বৃত্তে সীমাবদ্ধ নয়)। কোণ ডিগ্রিতে সংখ্যা (int), বাকি সব
         // গ্রাফিক্স ফাংশনের মতো — জ্যামিতি দশমিক/রেডিয়ান ব্যবহার করে,
         // মিশ্রিত হলে ব্যবহারকারীকে স্পষ্টভাবে রূপান্তর করতে হয়।
-        ("গ্রাফিক্স", "উপবৃত্ত") => Fn(vec![i(), i(), i(), i()], n()),
-        ("গ্রাফিক্স", "ভরাট_উপবৃত্ত") => Fn(vec![i(), i(), i(), i()], n()),
+        ("গ্রাফিক্স", "উপবৃত্ত") => {
+            Fn(vec![i(), i(), i(), i()], n())
+        }
+        ("গ্রাফিক্স", "ভরাট_উপবৃত্ত") => {
+            Fn(vec![i(), i(), i(), i()], n())
+        }
         ("গ্রাফিক্স", "আর্ক") => Fn(vec![i(), i(), i(), i(), i()], n()),
-        ("গ্রাফিক্স", "সেক্টর") => Fn(vec![i(), i(), i(), i(), i()], n()),
-        ("গ্রাফিক্স", "ভরাট_সেক্টর") => Fn(vec![i(), i(), i(), i(), i()], n()),
+        ("গ্রাফিক্স", "সেক্টর") => {
+            Fn(vec![i(), i(), i(), i(), i()], n())
+        }
+        ("গ্রাফিক্স", "ভরাট_সেক্টর") => {
+            Fn(vec![i(), i(), i(), i(), i()], n())
+        }
         // পথ/বহুভুজ/ভরাট_বহুভুজ — দশমিক[][] শুধু (জ্যামিতি.নিয়মিত_বহুভুজ/
         // উপবৃত্ত_বিন্দুর ঠিক আউটপুট আকৃতি)। সংখ্যা[][] নেয় না ইচ্ছাকৃতভাবে:
         // রানটাইম প্রতিটি বিন্দুর ভেতরের f64 বিটপ্যাটার্ন সরাসরি পড়ে, তাই
@@ -236,16 +267,26 @@ pub fn stdlib_lookup(module: &str, item: &str) -> Option<StdSig> {
         ("গ্রাফিক্স", "কী_চাপা_হলো") => Fn(vec![i()], b()),
         ("গ্রাফিক্স", "মাউস_x") => Fn(vec![], i()),
         ("গ্রাফিক্স", "মাউস_y") => Fn(vec![], i()),
-        ("গ্রাফিক্স", "মাউস_চাপা_আছে") => Fn(vec![i()], b()),
-        ("গ্রাফিক্স", "মাউস_ক্লিক_হলো") => Fn(vec![i()], b()),
+        ("গ্রাফিক্স", "মাউস_চাপা_আছে") => {
+            Fn(vec![i()], b())
+        }
+        ("গ্রাফিক্স", "মাউস_ক্লিক_হলো") => {
+            Fn(vec![i()], b())
+        }
 
         // ম্যাট্রিক্স: ভেক্টর = দশমিক[], ম্যাট্রিক্স = দশমিক[][] (row-major)।
         // সংখ্যা[]/সংখ্যা[][] নেয় না — নির্ণায়ক/বিপরীত সবসময় ভগ্নাংশ ফল দিতে
         // পারে (গণিত.বর্গমূল-এর মতো), তাই ইনপুট-টাইপ যাই হোক আউটপুট সবসময়
         // দশমিক রাখাই সহজ ও সামঞ্জস্যপূর্ণ।
-        ("ম্যাট্রিক্স", "ভেক্টর_যোগ") => Fn(vec![da(), da()], da()),
-        ("ম্যাট্রিক্স", "ভেক্টর_বিয়োগ") => Fn(vec![da(), da()], da()),
-        ("ম্যাট্রিক্স", "ভেক্টর_স্কেল") => Fn(vec![da(), d()], da()),
+        ("ম্যাট্রিক্স", "ভেক্টর_যোগ") => {
+            Fn(vec![da(), da()], da())
+        }
+        ("ম্যাট্রিক্স", "ভেক্টর_বিয়োগ") => {
+            Fn(vec![da(), da()], da())
+        }
+        ("ম্যাট্রিক্স", "ভেক্টর_স্কেল") => {
+            Fn(vec![da(), d()], da())
+        }
         ("ম্যাট্রিক্স", "ডট") => Fn(vec![da(), da()], d()),
         ("ম্যাট্রিক্স", "ক্রস") => Fn(vec![da(), da()], da()),
         ("ম্যাট্রিক্স", "নর্ম") => Fn(vec![da()], d()),
@@ -255,13 +296,19 @@ pub fn stdlib_lookup(module: &str, item: &str) -> Option<StdSig> {
         ("ম্যাট্রিক্স", "স্কেল") => Fn(vec![ma(), d()], ma()),
         ("ম্যাট্রিক্স", "গুণ") => Fn(vec![ma(), ma()], ma()),
         // M×v — `গুণ` (M×M) থেকে আলাদা কারণ ফলাফলের আকৃতি ভিন্ন।
-        ("ম্যাট্রিক্স", "ভেক্টর_গুণ") => Fn(vec![ma(), da()], da()),
-        ("ম্যাট্রিক্স", "ট্রান্সপোজ") => Fn(vec![ma()], ma()),
+        ("ম্যাট্রিক্স", "ভেক্টর_গুণ") => {
+            Fn(vec![ma(), da()], da())
+        }
+        ("ম্যাট্রিক্স", "ট্রান্সপোজ") => {
+            Fn(vec![ma()], ma())
+        }
         ("ম্যাট্রিক্স", "নির্ণায়ক") => Fn(vec![ma()], d()),
         ("ম্যাট্রিক্স", "ট্রেস") => Fn(vec![ma()], d()),
         ("ম্যাট্রিক্স", "বিপরীত") => Fn(vec![ma()], ma()),
         ("ম্যাট্রিক্স", "অভেদক") => Fn(vec![i()], ma()),
-        ("ম্যাট্রিক্স", "শূন্য_ম্যাট্রিক্স") => Fn(vec![i(), i()], ma()),
+        ("ম্যাট্রিক্স", "শূন্য_ম্যাট্রিক্স") => {
+            Fn(vec![i(), i()], ma())
+        }
 
         // জ্যামিতি — বিন্দু একটি ২-দৈর্ঘ্যের দশমিক[] ([x, y]), বহুভুজ একটি
         // দশমিক[][] (বিন্দুর তালিকা) — ম্যাট্রিক্সের ভেক্টর/ম্যাট্রিক্স কনভেনশন
@@ -269,23 +316,53 @@ pub fn stdlib_lookup(module: &str, item: &str) -> Option<StdSig> {
         // কলে বা লুপে ব্যবহারযোগ্য হয়।
         ("জ্যামিতি", "দূরত্ব") => Fn(vec![d(), d(), d(), d()], d()),
         ("জ্যামিতি", "কোণ") => Fn(vec![d(), d(), d(), d()], d()),
-        ("জ্যামিতি", "ঘোরানো") => Fn(vec![d(), d(), d(), d(), d()], da()),
-        ("জ্যামিতি", "বৃত্তের_ক্ষেত্রফল") => Fn(vec![d()], d()),
+        ("জ্যামিতি", "ঘোরানো") => {
+            Fn(vec![d(), d(), d(), d(), d()], da())
+        }
+        ("জ্যামিতি", "বৃত্তের_ক্ষেত্রফল") => {
+            Fn(vec![d()], d())
+        }
         ("জ্যামিতি", "বৃত্তের_পরিধি") => Fn(vec![d()], d()),
-        ("জ্যামিতি", "উপবৃত্তের_ক্ষেত্রফল") => Fn(vec![d(), d()], d()),
-        ("জ্যামিতি", "উপবৃত্তের_পরিধি") => Fn(vec![d(), d()], d()),
-        ("জ্যামিতি", "ত্রিভুজের_ক্ষেত্রফল") => Fn(vec![d(), d(), d(), d(), d(), d()], d()),
-        ("জ্যামিতি", "বহুভুজের_ক্ষেত্রফল") => Fn(vec![ma()], d()),
+        ("জ্যামিতি", "উপবৃত্তের_ক্ষেত্রফল") => {
+            Fn(vec![d(), d()], d())
+        }
+        ("জ্যামিতি", "উপবৃত্তের_পরিধি") => {
+            Fn(vec![d(), d()], d())
+        }
+        ("জ্যামিতি", "ত্রিভুজের_ক্ষেত্রফল") => {
+            Fn(vec![d(), d(), d(), d(), d(), d()], d())
+        }
+        ("জ্যামিতি", "বহুভুজের_ক্ষেত্রফল") => {
+            Fn(vec![ma()], d())
+        }
         ("জ্যামিতি", "গোলকের_আয়তন") => Fn(vec![d()], d()),
-        ("জ্যামিতি", "গোলকের_পৃষ্ঠফল") => Fn(vec![d()], d()),
-        ("জ্যামিতি", "শঙ্কুর_আয়তন") => Fn(vec![d(), d()], d()),
-        ("জ্যামিতি", "শঙ্কুর_পৃষ্ঠফল") => Fn(vec![d(), d()], d()),
-        ("জ্যামিতি", "সিলিন্ডারের_আয়তন") => Fn(vec![d(), d()], d()),
-        ("জ্যামিতি", "সিলিন্ডারের_পৃষ্ঠফল") => Fn(vec![d(), d()], d()),
-        ("জ্যামিতি", "নিয়মিত_বহুভুজ") => Fn(vec![d(), d(), d(), i()], ma()),
-        ("জ্যামিতি", "উপবৃত্ত_বিন্দু") => Fn(vec![d(), d(), d(), d(), i()], ma()),
-        ("জ্যামিতি", "রেখার_ছেদ") => Fn(vec![d(), d(), d(), d(), d(), d(), d(), d()], da()),
-        ("জ্যামিতি", "বিন্দু_বহুভুজে_আছে") => Fn(vec![d(), d(), ma()], b()),
+        ("জ্যামিতি", "গোলকের_পৃষ্ঠফল") => {
+            Fn(vec![d()], d())
+        }
+        ("জ্যামিতি", "শঙ্কুর_আয়তন") => {
+            Fn(vec![d(), d()], d())
+        }
+        ("জ্যামিতি", "শঙ্কুর_পৃষ্ঠফল") => {
+            Fn(vec![d(), d()], d())
+        }
+        ("জ্যামিতি", "সিলিন্ডারের_আয়তন") => {
+            Fn(vec![d(), d()], d())
+        }
+        ("জ্যামিতি", "সিলিন্ডারের_পৃষ্ঠফল") => {
+            Fn(vec![d(), d()], d())
+        }
+        ("জ্যামিতি", "নিয়মিত_বহুভুজ") => {
+            Fn(vec![d(), d(), d(), i()], ma())
+        }
+        ("জ্যামিতি", "উপবৃত্ত_বিন্দু") => {
+            Fn(vec![d(), d(), d(), d(), i()], ma())
+        }
+        ("জ্যামিতি", "রেখার_ছেদ") => {
+            Fn(vec![d(), d(), d(), d(), d(), d(), d(), d()], da())
+        }
+        ("জ্যামিতি", "বিন্দু_বহুভুজে_আছে") => {
+            Fn(vec![d(), d(), ma()], b())
+        }
 
         // পরিসংখ্যান — সব দশমিক[] (ম্যাট্রিক্সের ভেক্টর কনভেনশন)। রৈখিক_রিগ্রেশন
         // [ঢাল, ছেদ] ফেরত দেয়, জ্যামিতি.ঘোরানোর মতো ২-উপাদানের দশমিক[]।
@@ -294,10 +371,16 @@ pub fn stdlib_lookup(module: &str, item: &str) -> Option<StdSig> {
         ("পরিসংখ্যান", "মধ্যক") => Fn(vec![da()], d()),
         ("পরিসংখ্যান", "প্রচুরক") => Fn(vec![da()], d()),
         ("পরিসংখ্যান", "ভেদাংক") => Fn(vec![da()], d()),
-        ("পরিসংখ্যান", "আদর্শ_বিচ্যুতি") => Fn(vec![da()], d()),
+        ("পরিসংখ্যান", "আদর্শ_বিচ্যুতি") => {
+            Fn(vec![da()], d())
+        }
         ("পরিসংখ্যান", "সহভেদাংক") => Fn(vec![da(), da()], d()),
-        ("পরিসংখ্যান", "সহসম্পর্ক") => Fn(vec![da(), da()], d()),
-        ("পরিসংখ্যান", "রৈখিক_রিগ্রেশন") => Fn(vec![da(), da()], da()),
+        ("পরিসংখ্যান", "সহসম্পর্ক") => {
+            Fn(vec![da(), da()], d())
+        }
+        ("পরিসংখ্যান", "রৈখিক_রিগ্রেশন") => {
+            Fn(vec![da(), da()], da())
+        }
 
         // সিস্টেম — কমান্ড-লাইন আর্গুমেন্ট ও এনভায়রনমেন্ট ভ্যারিয়েবল।
         // আর্গুমেন্ট() স্ক্রিপ্ট/এক্সিকিউটেবলের নিজের পাথ বাদ দিয়ে বাকিটা
@@ -660,7 +743,10 @@ impl Ck {
                         } else {
                             self.err(
                                 id.pos,
-                                format!("'{}' অজানা টাইপ — প্রিমিটিভ টাইপ বা ঘোষিত 'তথ্য'/'এনাম' ব্যবহার করুন", other),
+                                format!(
+                                    "'{}' অজানা টাইপ — প্রিমিটিভ টাইপ বা ঘোষিত 'তথ্য'/'এনাম' ব্যবহার করুন",
+                                    other
+                                ),
                             );
                             Ty::Err
                         }
@@ -713,10 +799,7 @@ impl Ck {
                     }
                     Some(_) => {}
                     None => {
-                        self.err(
-                            id.pos,
-                            format!("'{}' কোনো জেনেরিক 'তথ্য'/'এনাম' নয়", id.name),
-                        );
+                        self.err(id.pos, format!("'{}' কোনো জেনেরিক 'তথ্য'/'এনাম' নয়", id.name));
                     }
                 }
                 if self.struct_names.contains(&id.name) {
@@ -729,7 +812,8 @@ impl Ck {
             }
             TypeExpr::Qualified(module, name) => {
                 // Qualified type name: check if module is imported
-                if !self.imports.contains(&module.name) && !self.user_imports.contains(&module.name) {
+                if !self.imports.contains(&module.name) && !self.user_imports.contains(&module.name)
+                {
                     self.err(
                         module.pos,
                         format!("মডিউল '{}' ইম্পোর্ট করা হয়নি", module.name),
@@ -781,10 +865,7 @@ impl Ck {
         for imp in &prog.imports {
             if STDLIB_MODULES.contains(&imp.name.as_str()) {
                 if !self.imports.insert(imp.name.clone()) {
-                    self.err(
-                        imp.pos,
-                        format!("'{}' আগেই ইম্পোর্ট করা হয়েছে", imp.name),
-                    );
+                    self.err(imp.pos, format!("'{}' আগেই ইম্পোর্ট করা হয়েছে", imp.name));
                 }
             } else {
                 self.user_imports.insert(imp.name.clone());
@@ -799,7 +880,8 @@ impl Ck {
         // `resolve_type` consults `enum_names`.
         for s in &prog.structs {
             self.struct_names.insert(s.name.name.clone());
-            self.struct_type_params.insert(s.name.name.clone(), s.type_params.len());
+            self.struct_type_params
+                .insert(s.name.name.clone(), s.type_params.len());
         }
         for e in &prog.enums {
             // `resolve_type` consults `struct_names` first, so an এনাম
@@ -811,11 +893,15 @@ impl Ck {
             if self.struct_names.contains(&e.name.name) {
                 self.err(
                     e.name.pos,
-                    format!("'{}' নামে একটি 'তথ্য' আগেই আছে — এনামের আলাদা নাম দিন", e.name.name),
+                    format!(
+                        "'{}' নামে একটি 'তথ্য' আগেই আছে — এনামের আলাদা নাম দিন",
+                        e.name.name
+                    ),
                 );
             }
             self.enum_names.insert(e.name.name.clone());
-            self.enum_type_params.insert(e.name.name.clone(), e.type_params.len());
+            self.enum_type_params
+                .insert(e.name.name.clone(), e.type_params.len());
         }
         // Pass 2: resolve field types now that all names are known. A
         // generic তথ্য's own type parameters are in scope only while its
@@ -830,10 +916,7 @@ impl Ck {
                 .collect();
             self.type_params_in_scope.clear();
             if self.structs.insert(s.name.name.clone(), fields).is_some() {
-                self.err(
-                    s.name.pos,
-                    format!("দুটি তথ্যের একই নাম — '{}'", s.name.name),
-                );
+                self.err(s.name.pos, format!("দুটি তথ্যের একই নাম — '{}'", s.name.name));
             }
         }
         // এনাম bodies — the name half of this two-pass trick ran above,
@@ -858,7 +941,10 @@ impl Ck {
                         format!("ভ্যারিয়েন্ট '{}' একটি 'তথ্য'-এর নামের সাথে সংঘর্ষ করছে", vname),
                     );
                 }
-                if let Some(prev_enum) = self.variant_to_enum.insert(vname.clone(), e.name.name.clone()) {
+                if let Some(prev_enum) = self
+                    .variant_to_enum
+                    .insert(vname.clone(), e.name.name.clone())
+                {
                     if prev_enum != e.name.name {
                         self.err(
                             vpos,
@@ -873,10 +959,7 @@ impl Ck {
                 }
             }
             if self.enums.insert(e.name.name.clone(), variants).is_some() {
-                self.err(
-                    e.name.pos,
-                    format!("দুটি এনামের একই নাম — '{}'", e.name.name),
-                );
+                self.err(e.name.pos, format!("দুটি এনামের একই নাম — '{}'", e.name.name));
             }
         }
         self.check_type_cycles(prog);
@@ -888,10 +971,7 @@ impl Ck {
             };
             self.type_params_in_scope.clear();
             if self.funcs.insert(f.name.name.clone(), sig).is_some() {
-                self.err(
-                    f.name.pos,
-                    format!("দুটি ফাংশনের একই নাম — '{}'", f.name.name),
-                );
+                self.err(f.name.pos, format!("দুটি ফাংশনের একই নাম — '{}'", f.name.name));
             }
         }
         // এক্সটার্ন ফাংশন — signature-only, no body, registered into the
@@ -901,10 +981,7 @@ impl Ck {
         // meaning here.
         for eb in &prog.externs {
             if eb.abi != "C" {
-                self.err(
-                    eb.pos,
-                    format!("'{}' অজানা ABI — শুধু \"C\" সমর্থিত", eb.abi),
-                );
+                self.err(eb.pos, format!("'{}' অজানা ABI — শুধু \"C\" সমর্থিত", eb.abi));
             }
             for ef in &eb.funcs {
                 let sig = FnSig {
@@ -924,10 +1001,7 @@ impl Ck {
         }
         for f in &prog.funcs {
             let sig = self.funcs.get(&f.name.name).unwrap();
-            let entry = (
-                sig.params.clone(),
-                sig.ret.clone(),
-            );
+            let entry = (sig.params.clone(), sig.ret.clone());
             self.types.funcs.insert(f.name.name.clone(), entry);
         }
         for eb in &prog.externs {
@@ -1004,7 +1078,10 @@ impl Ck {
         }
         let mt = self.expr(&args[0]).unwrap_or(Ty::Unknown);
         if !poisoned(&mt) && mt != Ty::Num {
-            self.err(args[0].pos, format!("'টিক'-এর প্রথম আর্গুমেন্ট 'সংখ্যা' হতে হবে, পেয়েছে '{}'", mt));
+            self.err(
+                args[0].pos,
+                format!("'টিক'-এর প্রথম আর্গুমেন্ট 'সংখ্যা' হতে হবে, পেয়েছে '{}'", mt),
+            );
         }
         if let ExprKind::Ident(h) = &args[1].kind {
             match self.types.funcs.get(&h.name) {
@@ -1020,7 +1097,10 @@ impl Ck {
                 None => self.err(args[1].pos, format!("অজানা হ্যান্ডলার ফাংশন '{}'", h.name)),
             }
         } else {
-            self.err(args[1].pos, "'টিক'-এর দ্বিতীয় আর্গুমেন্ট হ্যান্ডলার ফাংশনের নাম".to_string());
+            self.err(
+                args[1].pos,
+                "'টিক'-এর দ্বিতীয় আর্গুমেন্ট হ্যান্ডলার ফাংশনের নাম".to_string(),
+            );
         }
         Ty::Null
     }
@@ -1217,8 +1297,7 @@ impl Ck {
                         if inferable.is_none() {
                             self.err(
                                 v.name.pos,
-                                "খালি অ্যারের টাইপ অনুমান করা যায় না — ঘোষণায় ': টাইপ[]' দিন"
-                                    .to_string(),
+                                "খালি অ্যারের টাইপ অনুমান করা যায় না — ঘোষণায় ': টাইপ[]' দিন".to_string(),
                             );
                             Ty::Err
                         } else {
@@ -1281,10 +1360,7 @@ impl Ck {
                 if !poisoned(&ct) && ct != Ty::Num {
                     self.err(
                         l.pos,
-                        format!(
-                            "'লুপ'-এর সংখ্যা 'সংখ্যা' টাইপের হতে হবে, পেয়েছে '{}'",
-                            ct
-                        ),
+                        format!("'লুপ'-এর সংখ্যা 'সংখ্যা' টাইপের হতে হবে, পেয়েছে '{}'", ct),
                     );
                 }
                 self.check_block(&l.body);
@@ -1295,10 +1371,7 @@ impl Ck {
                 if !poisoned(&ct) && ct != Ty::Bool {
                     self.err(
                         w.pos,
-                        format!(
-                            "'যতক্ষণ'-এর শর্ত 'বুলিয়ান' টাইপের হতে হবে, পেয়েছে '{}'",
-                            ct
-                        ),
+                        format!("'যতক্ষণ'-এর শর্ত 'বুলিয়ান' টাইপের হতে হবে, পেয়েছে '{}'", ct),
                     );
                 }
                 self.check_block(&w.body);
@@ -1361,7 +1434,10 @@ impl Ck {
                                         );
                                     }
                                     _ => {
-                                        self.err(*pat_pos, "টাপল প্যাটার্নে শুধু সাধারণ প্যাটার্ন সমর্থিত".to_string());
+                                        self.err(
+                                            *pat_pos,
+                                            "টাপল প্যাটার্নে শুধু সাধারণ প্যাটার্ন সমর্থিত".to_string(),
+                                        );
                                     }
                                 }
                             }
@@ -1391,10 +1467,7 @@ impl Ck {
                     }
                     _ => {
                         // Other patterns - not yet supported
-                        self.err(
-                            fe.pos,
-                            "টাপল প্যাটার্ন 'প্রতি'-তে এখনো সমর্থিত নয়".to_string(),
-                        );
+                        self.err(fe.pos, "টাপল প্যাটার্ন 'প্রতি'-তে এখনো সমর্থিত নয়".to_string());
                         let mut sc = HashMap::new();
                         self.scopes.push(sc);
                     }
@@ -1502,7 +1575,10 @@ impl Ck {
                                         ),
                                     }
                                 } else {
-                                    self.err(w.args[1].pos, "'বাটন'-এর দ্বিতীয় আর্গুমেন্ট হ্যান্ডলার ফাংশনের নাম".to_string());
+                                    self.err(
+                                        w.args[1].pos,
+                                        "'বাটন'-এর দ্বিতীয় আর্গুমেন্ট হ্যান্ডলার ফাংশনের নাম".to_string(),
+                                    );
                                 }
                             }
                         }
@@ -1628,10 +1704,24 @@ impl Ck {
             ExprKind::Ident(id) => {
                 if matches!(
                     id.name.as_str(),
-                    "লেখো" | "দৈর্ঘ্য" | "কপি" | "শেয়ার_করো" | "মান" | "বসাও" | "লেখায়" | "সাজাও"
+                    "লেখো"
+                        | "দৈর্ঘ্য"
+                        | "কপি"
+                        | "শেয়ার_করো"
+                        | "মান"
+                        | "বসাও"
+                        | "লেখায়"
+                        | "সাজাও"
                         | "যোগ_করো"
-                        | "সংখ্যায়" | "দশমিকে" | "কোডে" | "অক্ষরে"
-                        | "ম্যাপ_তৈরি" | "চাবি_গুলো" | "আছে_কি" | "চাবি_মুছো" | "পড়ো_লাইন"
+                        | "সংখ্যায়"
+                        | "দশমিকে"
+                        | "কোডে"
+                        | "অক্ষরে"
+                        | "ম্যাপ_তৈরি"
+                        | "চাবি_গুলো"
+                        | "আছে_কি"
+                        | "চাবি_মুছো"
+                        | "পড়ো_লাইন"
                 ) {
                     return Some(Ty::Unknown);
                 }
@@ -1787,7 +1877,10 @@ impl Ck {
                                 );
                             }
                         } else {
-                            self.err(field.pos, format!("'{}' তথ্যে ফিল্ড '{}' নেই", sname, field.name));
+                            self.err(
+                                field.pos,
+                                format!("'{}' তথ্যে ফিল্ড '{}' নেই", sname, field.name),
+                            );
                         }
                     }
                 } else {
@@ -1893,10 +1986,7 @@ impl Ck {
                                     && !self.structs.contains_key(&id.name)
                                     && !self.variant_to_enum.contains_key(&id.name)
                                 {
-                                    self.err(
-                                        id.pos,
-                                        format!("অঘোষিত ভ্যারিয়েবল '{}'", id.name),
-                                    );
+                                    self.err(id.pos, format!("অঘোষিত ভ্যারিয়েবল '{}'", id.name));
                                 }
                                 Ty::Unknown
                             }
@@ -1927,18 +2017,25 @@ impl Ck {
                     ExprKind::Qualified { module, name } => {
                         match self.lookup(&module.name) {
                             Some(sym) if matches!(&sym.ty, Ty::Struct(_)) => {
-                                let Ty::Struct(sname) = sym.ty.clone() else { unreachable!() };
+                                let Ty::Struct(sname) = sym.ty.clone() else {
+                                    unreachable!()
+                                };
                                 match self.structs.get(&sname) {
-                                    Some(fields) => match fields.iter().find(|(n, _)| n == &name.name) {
-                                        Some((_, ft)) => ft.clone(),
-                                        None => {
-                                            self.err(
-                                                name.pos,
-                                                format!("'{}' তথ্যে ফিল্ড '{}' নেই", sname, name.name),
-                                            );
-                                            Ty::Err
+                                    Some(fields) => {
+                                        match fields.iter().find(|(n, _)| n == &name.name) {
+                                            Some((_, ft)) => ft.clone(),
+                                            None => {
+                                                self.err(
+                                                    name.pos,
+                                                    format!(
+                                                        "'{}' তথ্যে ফিল্ড '{}' নেই",
+                                                        sname, name.name
+                                                    ),
+                                                );
+                                                Ty::Err
+                                            }
                                         }
-                                    },
+                                    }
                                     None => Ty::Err,
                                 }
                             }
@@ -1975,12 +2072,9 @@ impl Ck {
                                     // callable wherever it came from.
                                     cur = match &cur {
                                         Ty::Func(params, ret) => {
-                                            let (params, ret) =
-                                                (params.clone(), (**ret).clone());
+                                            let (params, ret) = (params.clone(), (**ret).clone());
                                             let label = format!("{}", cur);
-                                            self.check_call_args(
-                                                &label, &params, ret, *cpos, args,
-                                            )
+                                            self.check_call_args(&label, &params, ret, *cpos, args)
                                         }
                                         // Already-reported error, or a type
                                         // erased by generics — stay quiet
@@ -2023,38 +2117,37 @@ impl Ck {
                             // describes what a following `(` would call.
                             callable = None;
                             let field_ty = match &cur {
-                                Ty::Struct(sname) => {
-                                    match self.structs.get(sname) {
-                                        Some(fields) => {
-                                            match fields.iter().find(|(n, _)| n == &fname.name) {
-                                                Some((_, ft)) => ft.clone(),
-                                                None => {
-                                                    self.err(
-                                                        fname.pos,
-                                                        format!(
-                                                            "'{}' তথ্যে ফিল্ড '{}' নেই",
-                                                            sname, fname.name
-                                                        ),
-                                                    );
-                                                    Ty::Err
-                                                }
+                                Ty::Struct(sname) => match self.structs.get(sname) {
+                                    Some(fields) => {
+                                        match fields.iter().find(|(n, _)| n == &fname.name) {
+                                            Some((_, ft)) => ft.clone(),
+                                            None => {
+                                                self.err(
+                                                    fname.pos,
+                                                    format!(
+                                                        "'{}' তথ্যে ফিল্ড '{}' নেই",
+                                                        sname, fname.name
+                                                    ),
+                                                );
+                                                Ty::Err
                                             }
                                         }
-                                        None => Ty::Err,
                                     }
-                                }
+                                    None => Ty::Err,
+                                },
                                 Ty::Map(k, v) => {
                                     // Built-in methods on Map
                                     match fname.name.as_str() {
-                                        "আছে_কি" => Ty::Func(vec![(**k).clone()], Box::new(Ty::Bool)),
-                                        "খুলুন_বি" => Ty::Func(vec![(**k).clone()], Box::new((**v).clone())),
+                                        "আছে_কি" => {
+                                            Ty::Func(vec![(**k).clone()], Box::new(Ty::Bool))
+                                        }
+                                        "খুলুন_বি" => {
+                                            Ty::Func(vec![(**k).clone()], Box::new((**v).clone()))
+                                        }
                                         _ => {
                                             self.err(
                                                 fname.pos,
-                                                format!(
-                                                    "'{}' মেথড 'ম্যাম'-এ নেই",
-                                                    fname.name
-                                                ),
+                                                format!("'{}' মেথড 'ম্যাম'-এ নেই", fname.name),
                                             );
                                             Ty::Err
                                         }
@@ -2063,16 +2156,17 @@ impl Ck {
                                 Ty::Arr(elem) => {
                                     // Built-in methods on Array
                                     match fname.name.as_str() {
-                                        "দৈর্ঘ্য" => Ty::Func(vec![], Box::new(Ty::Num)),
-                                        "পুশ" => Ty::Func(vec![(**elem).clone()], Box::new(Ty::Null)),
+                                        "দৈর্ঘ্য" => {
+                                            Ty::Func(vec![], Box::new(Ty::Num))
+                                        }
+                                        "পুশ" => {
+                                            Ty::Func(vec![(**elem).clone()], Box::new(Ty::Null))
+                                        }
                                         "পপ" => Ty::Func(vec![], Box::new((**elem).clone())),
                                         _ => {
                                             self.err(
                                                 fname.pos,
-                                                format!(
-                                                    "'{}' মেথড 'অ্যারে'-এ নেই",
-                                                    fname.name
-                                                ),
+                                                format!("'{}' মেথড 'অ্যারে'-এ নেই", fname.name),
                                             );
                                             Ty::Err
                                         }
@@ -2082,15 +2176,16 @@ impl Ck {
                                     // Built-in methods on Option enum
                                     if ename == "বিকল্প" {
                                         match fname.name.as_str() {
-                                            "আছে_বি" => Ty::Func(vec![], Box::new(Ty::Bool)),
-                                            "খুলুন_বি" => Ty::Func(vec![], Box::new(Ty::Unknown)), // payload type unknown
+                                            "আছে_বি" => {
+                                                Ty::Func(vec![], Box::new(Ty::Bool))
+                                            }
+                                            "খুলুন_বি" => {
+                                                Ty::Func(vec![], Box::new(Ty::Unknown))
+                                            } // payload type unknown
                                             _ => {
                                                 self.err(
                                                     fname.pos,
-                                                    format!(
-                                                        "'{}' মেথড 'বিকল্প'-এ নেই",
-                                                        fname.name
-                                                    ),
+                                                    format!("'{}' মেথড 'বিকল্প'-এ নেই", fname.name),
                                                 );
                                                 Ty::Err
                                             }
@@ -2098,10 +2193,7 @@ impl Ck {
                                     } else {
                                         self.err(
                                             fname.pos,
-                                            format!(
-                                                "'{}' টাইপের উপর ফিল্ড অ্যাক্সেস করা যায় না",
-                                                cur
-                                            ),
+                                            format!("'{}' টাইপের উপর ফিল্ড অ্যাক্সেস করা যায় না", cur),
                                         );
                                         Ty::Err
                                     }
@@ -2110,10 +2202,7 @@ impl Ck {
                                 other => {
                                     self.err(
                                         fname.pos,
-                                        format!(
-                                            "'{}' টাইপের উপর ফিল্ড অ্যাক্সেস করা যায় না",
-                                            other
-                                        ),
+                                        format!("'{}' টাইপের উপর ফিল্ড অ্যাক্সেস করা যায় না", other),
                                     );
                                     Ty::Err
                                 }
@@ -2130,7 +2219,10 @@ impl Ck {
                             if !poisoned(&it) && it != expected_idx && !poisoned(&expected_idx) {
                                 self.err(
                                     *ipos,
-                                    format!("ইনডেক্স '{}' টাইপের হতে হবে, '{}' পাওয়া গেছে", expected_idx, it),
+                                    format!(
+                                        "ইনডেক্স '{}' টাইপের হতে হবে, '{}' পাওয়া গেছে",
+                                        expected_idx, it
+                                    ),
                                 );
                             }
                             cur = match cur {
@@ -2151,8 +2243,9 @@ impl Ck {
                             callable = None;
                             cur = match cur {
                                 Ty::Tuple(items) => {
-                                    if let Some(item) = items.get(*idx as usize) { item.clone() }
-                                    else {
+                                    if let Some(item) = items.get(*idx as usize) {
+                                        item.clone()
+                                    } else {
                                         self.err(*pos, format!("টাপল ইন্ডেক্স {} বাইরে", idx));
                                         Ty::Err
                                     }
@@ -2161,7 +2254,10 @@ impl Ck {
                                     // Check if it's a tuple struct (for now just return Unknown)
                                     self.err(
                                         *pos,
-                                        format!("টাপল ইন্ডেক্স অ্যাক্সেস এখনো সমর্থিত নয় (টাইপ: {})", sname),
+                                        format!(
+                                            "টাপল ইন্ডেক্স অ্যাক্সেস এখনো সমর্থিত নয় (টাইপ: {})",
+                                            sname
+                                        ),
                                     );
                                     Ty::Err
                                 }
@@ -2250,7 +2346,10 @@ impl Ck {
                 Pattern::Literal(_, p) => *p,
             };
             if has_wildcard {
-                self.err(arm_pos, "'_'-এর পরের এই শাখা কখনো পৌঁছাবে না — '_' ইতিমধ্যে বাকি সব ধরেছে".to_string());
+                self.err(
+                    arm_pos,
+                    "'_'-এর পরের এই শাখা কখনো পৌঁছাবে না — '_' ইতিমধ্যে বাকি সব ধরেছে".to_string(),
+                );
             }
             match &arm.pattern {
                 Pattern::Wildcard(_) => {
@@ -2285,15 +2384,17 @@ impl Ck {
                         }
                         None => {
                             if ename.is_some() {
-                                self.err(
-                                    *pos,
-                                    format!("'{}' নামে কোনো ভ্যারিয়েন্ট নেই", name.name),
-                                );
+                                self.err(*pos, format!("'{}' নামে কোনো ভ্যারিয়েন্ট নেই", name.name));
                             }
                         }
                     }
                 }
-                Pattern::Qualified { variant, binds, pos, .. } => {
+                Pattern::Qualified {
+                    variant,
+                    binds,
+                    pos,
+                    ..
+                } => {
                     if !covered.insert(variant.name.clone()) {
                         self.err(
                             *pos,
@@ -2320,14 +2421,10 @@ impl Ck {
                                     .insert(bind as *const Ident as usize, ty.clone());
                             }
                         }
-None => {
+                        None => {
                             if ename.is_some() {
-                                self.err(
-                                    *pos,
-                                    format!("'{}' নামে কোনো ভ্যারিয়েন্ট নেই", variant.name),
-                                );
+                                self.err(*pos, format!("'{}' নামে কোনো ভ্যারিয়েন্ট নেই", variant.name));
                             }
-
                         }
                     }
                 }
@@ -2509,10 +2606,7 @@ None => {
                     } else {
                         self.err(
                             pos,
-                            format!(
-                                "অ্যারে কনক্যাটিনেশনে একই টাইপ লাগে — '{}' বনাম '{}'",
-                                lt, rt
-                            ),
+                            format!("অ্যারে কনক্যাটিনেশনে একই টাইপ লাগে — '{}' বনাম '{}'", lt, rt),
                         );
                         Ty::Err
                     }
@@ -2617,10 +2711,7 @@ None => {
                 let t = self.expr(&args[0]).unwrap_or(Ty::Unknown);
                 match t {
                     Ty::Map(_, _) | Ty::Unknown | Ty::Err => {}
-                    other => self.err(
-                        pos,
-                        format!("'চাবি_গুলো' ম্যাপ নেয়, '{}' নয়", other),
-                    ),
+                    other => self.err(pos, format!("'চাবি_গুলো' ম্যাপ নেয়, '{}' নয়", other)),
                 }
                 Ty::Arr(Box::new(Ty::Txt))
             }
@@ -2664,7 +2755,10 @@ None => {
                 if args.len() != 1 {
                     self.err(
                         pos,
-                        format!("'দৈর্ঘ্য' ১টি আর্গুমেন্ট নেয়, {}টি পেয়েছে", bn_num(args.len() as u32)),
+                        format!(
+                            "'দৈর্ঘ্য' ১টি আর্গুমেন্ট নেয়, {}টি পেয়েছে",
+                            bn_num(args.len() as u32)
+                        ),
                     );
                     return Ty::Num;
                 }
@@ -2684,7 +2778,10 @@ None => {
                 if args.len() != 1 {
                     self.err(
                         pos,
-                        format!("'কপি' ১টি আর্গুমেন্ট নেয়, {}টি পেয়েছে", bn_num(args.len() as u32)),
+                        format!(
+                            "'কপি' ১টি আর্গুমেন্ট নেয়, {}টি পেয়েছে",
+                            bn_num(args.len() as u32)
+                        ),
                     );
                     return Ty::Err;
                 }
@@ -2697,7 +2794,10 @@ None => {
                 if args.len() != 1 {
                     self.err(
                         pos,
-                        format!("'সাজাও' ১টি আর্গুমেন্ট নেয়, {}টি পেয়েছে", bn_num(args.len() as u32)),
+                        format!(
+                            "'সাজাও' ১টি আর্গুমেন্ট নেয়, {}টি পেয়েছে",
+                            bn_num(args.len() as u32)
+                        ),
                     );
                     return Ty::Err;
                 }
@@ -2706,7 +2806,10 @@ None => {
                     Ty::Arr(inner) if matches!(**inner, Ty::Num | Ty::Dec | Ty::Txt) => t,
                     Ty::Unknown | Ty::Err => Ty::Unknown,
                     other => {
-                        self.err(pos, format!("'সাজাও' 'সংখ্যা[]'/'দশমিক[]'/'লেখা[]' নেয়, '{}' নয়", other));
+                        self.err(
+                            pos,
+                            format!("'সাজাও' 'সংখ্যা[]'/'দশমিক[]'/'লেখা[]' নেয়, '{}' নয়", other),
+                        );
                         Ty::Err
                     }
                 }
@@ -2724,7 +2827,10 @@ None => {
                 if args.len() != 2 {
                     self.err(
                         pos,
-                        format!("'যোগ_করো' ২টি আর্গুমেন্ট নেয়, {}টি পেয়েছে", bn_num(args.len() as u32)),
+                        format!(
+                            "'যোগ_করো' ২টি আর্গুমেন্ট নেয়, {}টি পেয়েছে",
+                            bn_num(args.len() as u32)
+                        ),
                     );
                     return Ty::Err;
                 }
@@ -2735,13 +2841,19 @@ None => {
                         if !unify(elem, &it) {
                             self.err(
                                 args[1].pos,
-                                format!("'যোগ_করো'-এর দ্বিতীয় আর্গুমেন্ট '{}' প্রত্যাশিত, '{}' পাওয়া গেছে", elem, it),
+                                format!(
+                                    "'যোগ_করো'-এর দ্বিতীয় আর্গুমেন্ট '{}' প্রত্যাশিত, '{}' পাওয়া গেছে",
+                                    elem, it
+                                ),
                             );
                         }
                     }
                     Ty::Unknown | Ty::Err => {}
                     other => {
-                        self.err(args[0].pos, format!("'যোগ_করো' একটা অ্যারে নেয়, '{}' নয়", other));
+                        self.err(
+                            args[0].pos,
+                            format!("'যোগ_করো' একটা অ্যারে নেয়, '{}' নয়", other),
+                        );
                     }
                 }
                 Ty::Null
@@ -2750,7 +2862,10 @@ None => {
                 if args.len() != 1 {
                     self.err(
                         pos,
-                        format!("'শেয়ার_করো' ১টি আর্গুমেন্ট নেয়, {}টি পেয়েছে", bn_num(args.len() as u32)),
+                        format!(
+                            "'শেয়ার_করো' ১টি আর্গুমেন্ট নেয়, {}টি পেয়েছে",
+                            bn_num(args.len() as u32)
+                        ),
                     );
                     return Ty::Err;
                 }
@@ -2762,7 +2877,10 @@ None => {
                 if args.len() != 1 {
                     self.err(
                         pos,
-                        format!("'মান' ১টি আর্গুমেন্ট নেয়, {}টি পেয়েছে", bn_num(args.len() as u32)),
+                        format!(
+                            "'মান' ১টি আর্গুমেন্ট নেয়, {}টি পেয়েছে",
+                            bn_num(args.len() as u32)
+                        ),
                     );
                     return Ty::Err;
                 }
@@ -2795,7 +2913,10 @@ None => {
                     Ty::Shared(i) => (**i).clone(),
                     Ty::Unknown | Ty::Err => Ty::Unknown,
                     other => {
-                        self.err(args[0].pos, format!("'বসাও'-এর প্রথম আর্গুমেন্ট 'শেয়ার' হতে হবে, '{}' নয়", other));
+                        self.err(
+                            args[0].pos,
+                            format!("'বসাও'-এর প্রথম আর্গুমেন্ট 'শেয়ার' হতে হবে, '{}' নয়", other),
+                        );
                         Ty::Err
                     }
                 };
@@ -2812,7 +2933,10 @@ None => {
                 if args.len() != 1 {
                     self.err(
                         pos,
-                        format!("'লেখায়' ১টি আর্গুমেন্ট নেয়, {}টি পেয়েছে", bn_num(args.len() as u32)),
+                        format!(
+                            "'লেখায়' ১টি আর্গুমেন্ট নেয়, {}টি পেয়েছে",
+                            bn_num(args.len() as u32)
+                        ),
                     );
                     return Ty::Txt;
                 }
@@ -2829,15 +2953,27 @@ None => {
                 if args.len() != 1 {
                     self.err(
                         pos,
-                        format!("'{}' ১টি আর্গুমেন্ট নেয়, {}টি পেয়েছে", name, bn_num(args.len() as u32)),
+                        format!(
+                            "'{}' ১টি আর্গুমেন্ট নেয়, {}টি পেয়েছে",
+                            name,
+                            bn_num(args.len() as u32)
+                        ),
                     );
-                    return if name == "সংখ্যায়" { Ty::Num } else { Ty::Dec };
+                    return if name == "সংখ্যায়" {
+                        Ty::Num
+                    } else {
+                        Ty::Dec
+                    };
                 }
                 let t = self.expr(&args[0]).unwrap_or(Ty::Unknown);
                 if !matches!(t, Ty::Txt | Ty::Unknown | Ty::Err) {
                     self.err(pos, format!("'{}' 'লেখা' নেয়, '{}' নয়", name, t));
                 }
-                if name == "সংখ্যায়" { Ty::Num } else { Ty::Dec }
+                if name == "সংখ্যায়" {
+                    Ty::Num
+                } else {
+                    Ty::Dec
+                }
             }
             // `অক্ষর` আর তার ইউনিকোড স্কেলার ভ্যালুর মধ্যে রূপান্তর। এই
             // জোড়াটা ছাড়া কলমে কোডপয়েন্ট নিয়ে কোনো কাজ করা যায় না —
@@ -2848,16 +2984,32 @@ None => {
                 if args.len() != 1 {
                     self.err(
                         pos,
-                        format!("'{}' ১টি আর্গুমেন্ট নেয়, {}টি পেয়েছে", name, bn_num(args.len() as u32)),
+                        format!(
+                            "'{}' ১টি আর্গুমেন্ট নেয়, {}টি পেয়েছে",
+                            name,
+                            bn_num(args.len() as u32)
+                        ),
                     );
-                    return if name == "কোডে" { Ty::Num } else { Ty::Ch };
+                    return if name == "কোডে" {
+                        Ty::Num
+                    } else {
+                        Ty::Ch
+                    };
                 }
                 let t = self.expr(&args[0]).unwrap_or(Ty::Unknown);
-                let want = if name == "কোডে" { Ty::Ch } else { Ty::Num };
+                let want = if name == "কোডে" {
+                    Ty::Ch
+                } else {
+                    Ty::Num
+                };
                 if !poisoned(&t) && t != want {
                     self.err(pos, format!("'{}' '{}' নেয়, '{}' নয়", name, want, t));
                 }
-                if name == "কোডে" { Ty::Num } else { Ty::Ch }
+                if name == "কোডে" {
+                    Ty::Num
+                } else {
+                    Ty::Ch
+                }
             }
             _ => self.call_named_fn(name, pos, args),
         }
@@ -2886,14 +3038,28 @@ None => {
     /// বর্গ; f(৫)`) — same arity/type checking as `call_named_fn`, just
     /// against a signature read off the variable's type instead of looked
     /// up by name in `self.funcs`.
-    fn call_indirect(&mut self, label: &str, params: &[Ty], ret: Ty, pos: Pos, args: &[Expr]) -> Ty {
+    fn call_indirect(
+        &mut self,
+        label: &str,
+        params: &[Ty],
+        ret: Ty,
+        pos: Pos,
+        args: &[Expr],
+    ) -> Ty {
         self.check_call_args(label, params, ret, pos, args)
     }
 
     /// Shared arity/per-argument-type checking for a call against a known
     /// signature. `label` is only for error messages — for an indirect call
     /// it names the variable the call went through, not a declared function.
-    fn check_call_args(&mut self, label: &str, params: &[Ty], ret: Ty, pos: Pos, args: &[Expr]) -> Ty {
+    fn check_call_args(
+        &mut self,
+        label: &str,
+        params: &[Ty],
+        ret: Ty,
+        pos: Pos,
+        args: &[Expr],
+    ) -> Ty {
         if params.len() != args.len() {
             self.err(
                 pos,
@@ -2962,7 +3128,10 @@ None => {
             }
             return Some(Ty::Err);
         }
-        let tys: Vec<Ty> = args.iter().map(|a| self.expr(a).unwrap_or(Ty::Unknown)).collect();
+        let tys: Vec<Ty> = args
+            .iter()
+            .map(|a| self.expr(a).unwrap_or(Ty::Unknown))
+            .collect();
         if tys.iter().any(|t| matches!(t, Ty::Err | Ty::Unknown)) {
             return Some(Ty::Err);
         }
@@ -2992,7 +3161,8 @@ None => {
     /// ordinary fixed-type signature table can't express. Returns `None`
     /// for anything else, leaving it to the ordinary signature table.
     fn check_random_array(&mut self, item: &str, pos: Pos, args: &[Expr]) -> Option<Ty> {
-        if !matches!(item, "এলোমেলো_পছন্দ" | "এলোমেলো_মিশ্রণ") {
+        if !matches!(item, "এলোমেলো_পছন্দ" | "এলোমেলো_মিশ্রণ")
+        {
             return None;
         }
         if args.len() != 1 {
@@ -3012,11 +3182,18 @@ None => {
         let t = self.expr(&args[0]).unwrap_or(Ty::Unknown);
         match t {
             Ty::Err | Ty::Unknown => Some(Ty::Err),
-            Ty::Arr(elem) => Some(if item == "এলোমেলো_পছন্দ" { *elem } else { Ty::Arr(elem) }),
+            Ty::Arr(elem) => Some(if item == "এলোমেলো_পছন্দ" {
+                *elem
+            } else {
+                Ty::Arr(elem)
+            }),
             other => {
                 self.err(
                     pos,
-                    format!("'র‍্যান্ডম.{}'-এর আর্গুমেন্ট একটি অ্যারে হতে হবে ({} পাওয়া গেছে)", item, other),
+                    format!(
+                        "'র‍্যান্ডম.{}'-এর আর্গুমেন্ট একটি অ্যারে হতে হবে ({} পাওয়া গেছে)",
+                        item, other
+                    ),
                 );
                 Some(Ty::Err)
             }
@@ -3066,10 +3243,7 @@ None => {
             Some(StdSig::Const(_)) => {
                 self.err(
                     pos,
-                    format!(
-                        "'{}.{}' একটি কনস্ট্যান্ট — বন্ধনী ছাড়াই ব্যবহার করুন",
-                        module, item
-                    ),
+                    format!("'{}.{}' একটি কনস্ট্যান্ট — বন্ধনী ছাড়াই ব্যবহার করুন", module, item),
                 );
                 return Ty::Err;
             }
@@ -3117,17 +3291,17 @@ None => {
         // Evaluate the LHS expression to get its type and check if it's assignable
         // We need to check if the LHS is a valid lvalue (variable, field access, index access)
         let lhs_ty = self.expr(&target.base).unwrap_or(Ty::Unknown);
-        
+
         // For now, just unify the types - full lvalue checking would require more analysis
         if !unify(&lhs_ty, &rt) {
             let message = match &target.base.kind {
                 ExprKind::Ident(id) => {
-                    format!("'{}' একটি {}। এখানে {} নির্ধারণ করা যাবে না।", id.name, lhs_ty, rt)
+                    format!(
+                        "'{}' একটি {}। এখানে {} নির্ধারণ করা যাবে না।",
+                        id.name, lhs_ty, rt
+                    )
                 }
-                _ => format!(
-                    "নির্ধারণ টাইপ অমিল — '{}' প্রত্যাশিত, '{}' পাওয়া গেছে",
-                    lhs_ty, rt
-                ),
+                _ => format!("নির্ধারণ টাইপ অমিল — '{}' প্রত্যাশিত, '{}' পাওয়া গেছে", lhs_ty, rt),
             };
             self.err(rhs.pos, message);
         }

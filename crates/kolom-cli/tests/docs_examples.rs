@@ -79,7 +79,12 @@ fn blocks_in(path: &Path) -> Vec<Block> {
                 code.push_str(l);
                 code.push('\n');
             }
-            out.push(Block { file: label.clone(), index, name: pending_name.take(), code });
+            out.push(Block {
+                file: label.clone(),
+                index,
+                name: pending_name.take(),
+                code,
+            });
         } else if !t.is_empty() {
             pending_name = None;
         }
@@ -91,11 +96,17 @@ fn blocks_in(path: &Path) -> Vec<Block> {
 fn check(code: &str, dir: &Path) -> Vec<String> {
     let (tokens, lex_errs) = kolom_lexer::lex(code);
     if !lex_errs.is_empty() {
-        return lex_errs.iter().map(|d| format!("{}:{} {}", d.line, d.col, d.message)).collect();
+        return lex_errs
+            .iter()
+            .map(|d| format!("{}:{} {}", d.line, d.col, d.message))
+            .collect();
     }
     let (mut prog, parse_errs) = kolom_syntax::parse(tokens);
     if !parse_errs.is_empty() {
-        return parse_errs.iter().map(|d| format!("{}:{} {}", d.line, d.col, d.message)).collect();
+        return parse_errs
+            .iter()
+            .map(|d| format!("{}:{} {}", d.line, d.col, d.message))
+            .collect();
     }
     // Resolves `ইম্পোর্ট helper` against the sibling blocks written to `dir`,
     // through the same code path `কলম চালাও` uses.
@@ -123,8 +134,10 @@ fn every_documented_example_compiles() {
         // program block that imports one can find it.
         let scratch = dir.join(path.file_stem().unwrap());
         std::fs::create_dir_all(&scratch).unwrap();
-        let named: HashMap<&str, &Block> =
-            blocks.iter().filter_map(|b| b.name.as_deref().map(|n| (n, b))).collect();
+        let named: HashMap<&str, &Block> = blocks
+            .iter()
+            .filter_map(|b| b.name.as_deref().map(|n| (n, b)))
+            .collect();
         for (name, b) in &named {
             std::fs::write(scratch.join(format!("{name}.ক")), &b.code).unwrap();
         }
@@ -150,7 +163,10 @@ fn every_documented_example_compiles() {
         }
     }
 
-    assert!(checked > 20, "only {checked} example programs found — the extractor is probably broken");
+    assert!(
+        checked > 20,
+        "only {checked} example programs found — the extractor is probably broken"
+    );
     assert!(
         failures.is_empty(),
         "{} of {checked} documented examples do not compile:\n\n{}\n",
@@ -189,7 +205,11 @@ fn docs_contain_no_devanagari() {
             }
         }
     }
-    assert!(hits.is_empty(), "Devanagari found in documentation:\n\n{}\n", hits.join("\n"));
+    assert!(
+        hits.is_empty(),
+        "Devanagari found in documentation:\n\n{}\n",
+        hits.join("\n")
+    );
 }
 
 /// A keyword landing in `kolom_lexer::KEYWORDS` without also landing in the
@@ -204,7 +224,8 @@ fn docs_contain_no_devanagari() {
 /// three that actually went missing, and costs nothing to keep running.
 #[test]
 fn every_lexer_keyword_appears_in_reserved_keyword_docs() {
-    let language_md = std::fs::read_to_string(docs_root().join("docs").join("language.md")).unwrap();
+    let language_md =
+        std::fs::read_to_string(docs_root().join("docs").join("language.md")).unwrap();
     let grammer_md = std::fs::read_to_string(docs_root().join("docs").join("grammer.md")).unwrap();
 
     let mut missing = Vec::new();
@@ -214,7 +235,11 @@ fn every_lexer_keyword_appears_in_reserved_keyword_docs() {
         if !in_language || !in_grammer {
             missing.push(format!(
                 "'{kw}' — language.md: {}, grammer.md: {}",
-                if in_language { "আছে" } else { "নেই" },
+                if in_language {
+                    "আছে"
+                } else {
+                    "নেই"
+                },
                 if in_grammer { "আছে" } else { "নেই" },
             ));
         }

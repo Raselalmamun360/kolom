@@ -18,14 +18,20 @@ fn hello_world_links_and_runs_without_external_c_compiler() {
     let obj_path = out_dir.join("hello.obj");
     let exe_path = out_dir.join("hello.exe");
 
-    kolom_codegen_cranelift::build_hello_object(&obj_path, "হ্যালো বিশ্ব").expect("cranelift object emission failed");
+    kolom_codegen_cranelift::build_hello_object(&obj_path, "হ্যালো বিশ্ব")
+        .expect("cranelift object emission failed");
     assert!(obj_path.exists(), "object file was not written");
 
     kolom_codegen_cranelift::link_executable(&obj_path, &exe_path).expect("link failed");
     assert!(exe_path.exists(), "linked exe was not produced");
 
-    let run = Command::new(&exe_path).output().expect("failed to run produced exe");
+    let run = Command::new(&exe_path)
+        .output()
+        .expect("failed to run produced exe");
     assert!(run.status.success(), "produced exe exited non-zero");
     let stdout = String::from_utf8_lossy(&run.stdout);
-    assert!(stdout.contains("হ্যালো বিশ্ব"), "unexpected output: {stdout:?}");
+    assert!(
+        stdout.contains("হ্যালো বিশ্ব"),
+        "unexpected output: {stdout:?}"
+    );
 }

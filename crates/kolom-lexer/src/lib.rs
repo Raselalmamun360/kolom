@@ -1,4 +1,4 @@
-﻿mod token;
+mod token;
 
 pub use token::{NumTok, Token, TokenKind};
 
@@ -67,7 +67,14 @@ pub fn bn_num(n: u32) -> String {
 }
 
 pub fn format_error(prefix: &str, file: &str, line: u32, col: u32, msg: &str) -> String {
-    format!("{}: {}:{}:{}\n\n{}", prefix, file, bn_num(line), bn_num(col), msg)
+    format!(
+        "{}: {}:{}:{}\n\n{}",
+        prefix,
+        file,
+        bn_num(line),
+        bn_num(col),
+        msg
+    )
 }
 
 fn is_bangla_digit(c: char) -> bool {
@@ -314,11 +321,7 @@ impl Lx {
         match char::from_u32(v) {
             Some(ch) => Some(ch),
             None => {
-                self.err(
-                    sl,
-                    sc,
-                    "\\u{...}-এ অবৈধ ইউনিকোড স্কেলার ভ্যালু".to_string(),
-                );
+                self.err(sl, sc, "\\u{...}-এ অবৈধ ইউনিকোড স্কেলার ভ্যালু".to_string());
                 None
             }
         }
@@ -349,8 +352,7 @@ impl Lx {
                     self.err(
                         sl,
                         sc,
-                        "লেখা লিটারেলে সরাসরি নিউলাইন আসতে পারে না — '\\n' ব্যবহার করুন"
-                            .to_string(),
+                        "লেখা লিটারেলে সরাসরি নিউলাইন আসতে পারে না — '\\n' ব্যবহার করুন".to_string(),
                     );
                     break;
                 }
@@ -378,11 +380,7 @@ impl Lx {
                 return;
             }
             Some('\n') | Some('\r') => {
-                self.err(
-                    sl,
-                    sc,
-                    "ক্যারেক্টার লিটারেলে নিউলাইন আসতে পারে না".to_string(),
-                );
+                self.err(sl, sc, "ক্যারেক্টার লিটারেলে নিউলাইন আসতে পারে না".to_string());
                 None
             }
             Some('\\') => self.escape_char(),
@@ -431,7 +429,11 @@ impl Lx {
                     "ক্যারেক্টার লিটারেলে ঠিক একটি ক্যারেক্টার থাকতে হবে".to_string(),
                 );
             } else {
-                self.err(sl, sc, "ক্যারেক্টার লিটারেল বন্ধ হয়নি — \"'\" পাওয়া যায়নি".to_string());
+                self.err(
+                    sl,
+                    sc,
+                    "ক্যারেক্টার লিটারেল বন্ধ হয়নি — \"'\" পাওয়া যায়নি".to_string(),
+                );
             }
         }
     }
@@ -488,7 +490,10 @@ impl Lx {
             let mut acc: i64 = 0;
             let mut overflow = false;
             for ch in text.chars() {
-                acc = match acc.checked_mul(10).and_then(|x| x.checked_add(digit_value(ch))) {
+                acc = match acc
+                    .checked_mul(10)
+                    .and_then(|x| x.checked_add(digit_value(ch)))
+                {
                     Some(v) => v,
                     None => {
                         overflow = true;
@@ -626,8 +631,11 @@ pub fn lex(src: &str) -> (Vec<Token>, Vec<Diagnostic>) {
     };
     lx.run();
     for (o, l, c) in lx.opens.drain(..) {
-        lx.diags
-            .push(Diagnostic { line: l, col: c, message: format!("'{}' খোলা অবস্থায় ফাইল শেষ — বন্ধ হয়নি", o) });
+        lx.diags.push(Diagnostic {
+            line: l,
+            col: c,
+            message: format!("'{}' খোলা অবস্থায় ফাইল শেষ — বন্ধ হয়নি", o),
+        });
     }
     (lx.toks, lx.diags)
 }

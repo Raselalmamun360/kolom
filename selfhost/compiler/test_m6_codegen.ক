@@ -1,0 +1,27 @@
+// M6 Test: Kolom frontend calling Rust codegen via extern
+ইম্পোর্ট লেখা
+
+এক্সটার্ন "C" {
+    ফাংশন kl_codegen_compile(লেখা source) -> লেখা
+    ফাংশন kl_free_c_string(লেখা s) -> ফাঁকা
+    ফাংশন kl_print_text(লেখা s) -> ফাঁকা
+}
+
+অ্যাপ {
+    // Simple Kolom program to compile
+    ধরি source = "অ্যাপ { লেখো(\"Hello from compiled binary!\") }"
+
+    // Call the codegen bridge
+    ধরি exe_path = kl_codegen_compile(source)
+
+    // Check if compilation succeeded
+    যদি exe_path != ফাঁকা {
+        kl_print_text("Compilation successful!")
+        kl_print_text(exe_path)
+    } অথবা {
+        kl_print_text("Compilation failed")
+    }
+
+    // Clean up
+    kl_free_c_string(exe_path)
+}

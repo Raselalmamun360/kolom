@@ -40,7 +40,10 @@ pub struct Dependency {
 impl Manifest {
     pub fn new(name: &str) -> Self {
         Manifest {
-            package: PackageInfo { name: name.to_string(), version: "0.1.0".to_string() },
+            package: PackageInfo {
+                name: name.to_string(),
+                version: "0.1.0".to_string(),
+            },
             dependencies: BTreeMap::new(),
         }
     }
@@ -54,7 +57,8 @@ impl Manifest {
 
     pub fn save(&self, dir: &Path) -> Result<(), String> {
         let path = dir.join(MANIFEST_FILE);
-        let text = toml::to_string_pretty(self).map_err(|e| format!("manifest সিরিয়ালাইজ করা যায়নি: {}", e))?;
+        let text = toml::to_string_pretty(self)
+            .map_err(|e| format!("manifest সিরিয়ালাইজ করা যায়নি: {}", e))?;
         std::fs::write(&path, text).map_err(|e| format!("'{}' লেখা যায়নি: {}", path.display(), e))
     }
 }
@@ -85,7 +89,8 @@ impl Lockfile {
 
     pub fn save(&self, dir: &Path) -> Result<(), String> {
         let path = dir.join(LOCK_FILE);
-        let text = toml::to_string_pretty(self).map_err(|e| format!("lock file সিরিয়ালাইজ করা যায়নি: {}", e))?;
+        let text = toml::to_string_pretty(self)
+            .map_err(|e| format!("lock file সিরিয়ালাইজ করা যায়নি: {}", e))?;
         std::fs::write(&path, text).map_err(|e| format!("'{}' লেখা যায়নি: {}", path.display(), e))
     }
 
@@ -122,13 +127,22 @@ fn run_git(args: &[&str], cwd: Option<&Path>) -> Result<String, String> {
 /// entry yet.
 fn clone_fresh(url: &str, reference: &str, dest: &Path) -> Result<String, String> {
     if dest.exists() {
-        std::fs::remove_dir_all(dest).map_err(|e| format!("'{}' মুছে ফেলা যায়নি: {}", dest.display(), e))?;
+        std::fs::remove_dir_all(dest)
+            .map_err(|e| format!("'{}' মুছে ফেলা যায়নি: {}", dest.display(), e))?;
     }
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("ফোল্ডার তৈরি করা যায়নি: {}", e))?;
     }
     run_git(
-        &["clone", "--depth", "1", "--branch", reference, url, &dest.to_string_lossy()],
+        &[
+            "clone",
+            "--depth",
+            "1",
+            "--branch",
+            reference,
+            url,
+            &dest.to_string_lossy(),
+        ],
         None,
     )?;
     run_git(&["rev-parse", "HEAD"], Some(dest))
@@ -140,7 +154,8 @@ fn clone_fresh(url: &str, reference: &str, dest: &Path) -> Result<String, String
 /// shallow clone of that branch would not contain the older locked commit.
 fn checkout_locked(url: &str, commit: &str, dest: &Path) -> Result<(), String> {
     if dest.exists() {
-        std::fs::remove_dir_all(dest).map_err(|e| format!("'{}' মুছে ফেলা যায়নি: {}", dest.display(), e))?;
+        std::fs::remove_dir_all(dest)
+            .map_err(|e| format!("'{}' মুছে ফেলা যায়নি: {}", dest.display(), e))?;
     }
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent).map_err(|e| format!("ফোল্ডার তৈরি করা যায়নি: {}", e))?;
@@ -206,19 +221,25 @@ pub fn install(project_dir: &Path, existing_lock: &Lockfile) -> Result<Lockfile,
         }
         let entry_file = dest.join(format!("{}.ক", name));
         if !entry_file.exists() {
-            return Err(format!(
-                "'{}' প্যাকেজে '{}.ক' এন্ট্রি ফাইল নেই",
-                name, name
-            ));
+            return Err(format!("'{}' প্যাকেজে '{}.ক' এন্ট্রি ফাইল নেই", name, name));
         }
 
-        resolved.insert(name.clone(), LockedPackage { name, git: dep.git, commit });
+        resolved.insert(
+            name.clone(),
+            LockedPackage {
+                name,
+                git: dep.git,
+                commit,
+            },
+        );
         for (sub_name, sub_dep) in sub_manifest.dependencies {
             queue.push((sub_name, sub_dep));
         }
     }
 
-    Ok(Lockfile { packages: resolved.into_values().collect() })
+    Ok(Lockfile {
+        packages: resolved.into_values().collect(),
+    })
 }
 
 #[cfg(test)]
@@ -234,7 +255,10 @@ mod tests {
         for (dep_name, url, reference) in deps {
             m.dependencies.insert(
                 dep_name.to_string(),
-                Dependency { git: url.to_string(), reference: reference.to_string() },
+                Dependency {
+                    git: url.to_string(),
+                    reference: reference.to_string(),
+                },
             );
         }
         m.save(dir).unwrap();
@@ -246,24 +270,32 @@ mod tests {
 
     #[test]
     fn manifest_round_trips() {
-        let tmp = std::env::temp_dir().join(format!("kolom-pkg-test-manifest-{}", std::process::id()));
+        let tmp =
+            std::env::temp_dir().join(format!("kolom-pkg-test-manifest-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         std::fs::create_dir_all(&tmp).unwrap();
         let mut m = Manifest::new("আমার_প্রকল্প");
         m.dependencies.insert(
             "জ্যামিতি_প্লাস".to_string(),
-            Dependency { git: "https://example.com/g.git".to_string(), reference: "v1.0.0".to_string() },
+            Dependency {
+                git: "https://example.com/g.git".to_string(),
+                reference: "v1.0.0".to_string(),
+            },
         );
         m.save(&tmp).unwrap();
         let loaded = Manifest::load(&tmp).unwrap();
         assert_eq!(loaded.package.name, "আমার_প্রকল্প");
-        assert_eq!(loaded.dependencies["জ্যামিতি_প্লাস"].git, "https://example.com/g.git");
+        assert_eq!(
+            loaded.dependencies["জ্যামিতি_প্লাস"].git,
+            "https://example.com/g.git"
+        );
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]
     fn install_resolves_a_local_git_dependency() {
-        let root = std::env::temp_dir().join(format!("kolom-pkg-test-install-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("kolom-pkg-test-install-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
 
@@ -275,14 +307,20 @@ mod tests {
         let mut m = Manifest::new("আমার_প্রকল্প");
         m.dependencies.insert(
             "জ্যামিতি_প্লাস".to_string(),
-            Dependency { git: dep_repo.to_string_lossy().into_owned(), reference: "v1.0.0".to_string() },
+            Dependency {
+                git: dep_repo.to_string_lossy().into_owned(),
+                reference: "v1.0.0".to_string(),
+            },
         );
         m.save(&project).unwrap();
 
         let lock = install(&project, &Lockfile::default()).expect("install should succeed");
         assert_eq!(lock.packages.len(), 1);
         assert_eq!(lock.packages[0].name, "জ্যামিতি_প্লাস");
-        assert!(packages_dir(&project).join("জ্যামিতি_প্লাস").join("জ্যামিতি_প্লাস.ক").exists());
+        assert!(packages_dir(&project)
+            .join("জ্যামিতি_প্লাস")
+            .join("জ্যামিতি_প্লাস.ক")
+            .exists());
 
         // Re-running against the just-written lock reproduces the same commit
         // without needing the ref to still resolve the same way.
@@ -294,7 +332,8 @@ mod tests {
 
     #[test]
     fn install_detects_transitive_name_conflict() {
-        let root = std::env::temp_dir().join(format!("kolom-pkg-test-conflict-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("kolom-pkg-test-conflict-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
 
@@ -309,8 +348,20 @@ mod tests {
         let project = root.join("project");
         std::fs::create_dir_all(&project).unwrap();
         let mut m = Manifest::new("প্রকল্প");
-        m.dependencies.insert("a".to_string(), Dependency { git: a_repo.to_string_lossy().into_owned(), reference: "v1.0.0".to_string() });
-        m.dependencies.insert("b".to_string(), Dependency { git: b_repo.to_string_lossy().into_owned(), reference: "v1.0.0".to_string() });
+        m.dependencies.insert(
+            "a".to_string(),
+            Dependency {
+                git: a_repo.to_string_lossy().into_owned(),
+                reference: "v1.0.0".to_string(),
+            },
+        );
+        m.dependencies.insert(
+            "b".to_string(),
+            Dependency {
+                git: b_repo.to_string_lossy().into_owned(),
+                reference: "v1.0.0".to_string(),
+            },
+        );
         m.save(&project).unwrap();
 
         let err = install(&project, &Lockfile::default()).expect_err("should conflict");

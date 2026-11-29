@@ -23,8 +23,17 @@ fn workdir(name: &str) -> PathBuf {
 }
 
 fn git(args: &[&str], cwd: &Path) {
-    let out = Command::new("git").args(args).current_dir(cwd).output().expect("git must be on PATH for this test");
-    assert!(out.status.success(), "git {:?} failed:\n{}", args, String::from_utf8_lossy(&out.stderr));
+    let out = Command::new("git")
+        .args(args)
+        .current_dir(cwd)
+        .output()
+        .expect("git must be on PATH for this test");
+    assert!(
+        out.status.success(),
+        "git {:?} failed:\n{}",
+        args,
+        String::from_utf8_lossy(&out.stderr)
+    );
 }
 
 /// A minimal package repo: one function `নাম_ফাংশন(x) -> x * multiplier`,
@@ -50,7 +59,11 @@ fn init_package_repo(dir: &Path, name: &str, func: &str, multiplier: i64) {
 }
 
 fn kolom(args: &[&str], cwd: &Path) -> std::process::Output {
-    Command::new(kolom_exe()).args(args).current_dir(cwd).output().expect("failed to run kolom")
+    Command::new(kolom_exe())
+        .args(args)
+        .current_dir(cwd)
+        .output()
+        .expect("failed to run kolom")
 }
 
 #[test]
@@ -61,22 +74,51 @@ fn qualified_package_call_works_both_backends() {
 
     let project = root.join("project");
     std::fs::create_dir_all(&project).unwrap();
-    let out = kolom(&["যোগ", "সহায়ক", &dep.to_string_lossy(), "--রেফ", "v1.0.0"], &project);
-    assert!(out.status.success(), "যোগ failed:\n{}", String::from_utf8_lossy(&out.stderr));
+    let out = kolom(
+        &["যোগ", "সহায়ক", &dep.to_string_lossy(), "--রেফ", "v1.0.0"],
+        &project,
+    );
+    assert!(
+        out.status.success(),
+        "যোগ failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let out = kolom(&["ইনস্টল"], &project);
-    assert!(out.status.success(), "ইনস্টল failed:\n{}", String::from_utf8_lossy(&out.stderr));
-    assert!(project.join("কলম_প্যাকেজ").join("সহায়ক").join("সহায়ক.ক").exists());
+    assert!(
+        out.status.success(),
+        "ইনস্টল failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(project
+        .join("কলম_প্যাকেজ")
+        .join("সহায়ক")
+        .join("সহায়ক.ক")
+        .exists());
 
-    std::fs::write(project.join("main.ক"), "ইম্পোর্ট সহায়ক\n\nঅ্যাপ {\n    লেখো(সহায়ক.দ্বিগুণ(21))\n}\n").unwrap();
+    std::fs::write(
+        project.join("main.ক"),
+        "ইম্পোর্ট সহায়ক\n\nঅ্যাপ {\n    লেখো(সহায়ক.দ্বিগুণ(21))\n}\n",
+    )
+    .unwrap();
 
     let interp = kolom(&["চালাও", "main.ক"], &project);
-    assert!(interp.status.success(), "চালাও failed:\n{}", String::from_utf8_lossy(&interp.stderr));
+    assert!(
+        interp.status.success(),
+        "চালাও failed:\n{}",
+        String::from_utf8_lossy(&interp.stderr)
+    );
     assert_eq!(String::from_utf8_lossy(&interp.stdout).trim(), "42");
 
     let build = kolom(&["বিল্ড", "main.ক"], &project);
-    assert!(build.status.success(), "বিল্ড failed:\n{}", String::from_utf8_lossy(&build.stderr));
+    assert!(
+        build.status.success(),
+        "বিল্ড failed:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
     let exe = String::from_utf8_lossy(&build.stdout).trim().to_string();
-    let run = Command::new(&exe).output().expect("failed to run produced exe");
+    let run = Command::new(&exe)
+        .output()
+        .expect("failed to run produced exe");
     assert!(run.status.success());
     assert_eq!(String::from_utf8_lossy(&run.stdout).trim(), "42");
 }
@@ -94,10 +136,24 @@ fn two_packages_same_function_name_do_not_collide() {
 
     let project = root.join("project");
     std::fs::create_dir_all(&project).unwrap();
-    assert!(kolom(&["যোগ", "সহায়ক", &dep_a.to_string_lossy(), "--রেফ", "v1.0.0"], &project).status.success());
-    assert!(kolom(&["যোগ", "অন্য", &dep_b.to_string_lossy(), "--রেফ", "v1.0.0"], &project).status.success());
+    assert!(kolom(
+        &["যোগ", "সহায়ক", &dep_a.to_string_lossy(), "--রেফ", "v1.0.0"],
+        &project
+    )
+    .status
+    .success());
+    assert!(kolom(
+        &["যোগ", "অন্য", &dep_b.to_string_lossy(), "--রেফ", "v1.0.0"],
+        &project
+    )
+    .status
+    .success());
     let install = kolom(&["ইনস্টল"], &project);
-    assert!(install.status.success(), "ইনস্টল failed:\n{}", String::from_utf8_lossy(&install.stderr));
+    assert!(
+        install.status.success(),
+        "ইনস্টল failed:\n{}",
+        String::from_utf8_lossy(&install.stderr)
+    );
 
     std::fs::write(
         project.join("main.ক"),
@@ -106,15 +162,31 @@ fn two_packages_same_function_name_do_not_collide() {
     .unwrap();
 
     let interp = kolom(&["চালাও", "main.ক"], &project);
-    assert!(interp.status.success(), "চালাও failed:\n{}", String::from_utf8_lossy(&interp.stderr));
-    assert_eq!(String::from_utf8_lossy(&interp.stdout).replace("\r\n", "\n"), "42\n2100\n");
+    assert!(
+        interp.status.success(),
+        "চালাও failed:\n{}",
+        String::from_utf8_lossy(&interp.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&interp.stdout).replace("\r\n", "\n"),
+        "42\n2100\n"
+    );
 
     let build = kolom(&["বিল্ড", "main.ক"], &project);
-    assert!(build.status.success(), "বিল্ড failed:\n{}", String::from_utf8_lossy(&build.stderr));
+    assert!(
+        build.status.success(),
+        "বিল্ড failed:\n{}",
+        String::from_utf8_lossy(&build.stderr)
+    );
     let exe = String::from_utf8_lossy(&build.stdout).trim().to_string();
-    let run = Command::new(&exe).output().expect("failed to run produced exe");
+    let run = Command::new(&exe)
+        .output()
+        .expect("failed to run produced exe");
     assert!(run.status.success());
-    assert_eq!(String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"), "42\n2100\n");
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        "42\n2100\n"
+    );
 }
 
 /// A same-directory sibling `.ক` file (no package involved) must keep
@@ -129,9 +201,17 @@ fn sibling_file_modules_still_resolve_unqualified() {
         "ফাংশন তিনগুণ(সংখ্যা x) -> সংখ্যা {\n    রিটার্ন x * ৩\n}\n",
     )
     .unwrap();
-    std::fs::write(project.join("main.ক"), "ইম্পোর্ট helper\n\nঅ্যাপ {\n    লেখো(তিনগুণ(7))\n}\n").unwrap();
+    std::fs::write(
+        project.join("main.ক"),
+        "ইম্পোর্ট helper\n\nঅ্যাপ {\n    লেখো(তিনগুণ(7))\n}\n",
+    )
+    .unwrap();
 
     let interp = kolom(&["চালাও", "main.ক"], &project);
-    assert!(interp.status.success(), "চালাও failed:\n{}", String::from_utf8_lossy(&interp.stderr));
+    assert!(
+        interp.status.success(),
+        "চালাও failed:\n{}",
+        String::from_utf8_lossy(&interp.stderr)
+    );
     assert_eq!(String::from_utf8_lossy(&interp.stdout).trim(), "21");
 }

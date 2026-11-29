@@ -50,7 +50,13 @@ impl Buffer {
         if lines.is_empty() {
             lines.push(String::new());
         }
-        Buffer { lines, row: 0, col: 0, dirty: false, path }
+        Buffer {
+            lines,
+            row: 0,
+            col: 0,
+            dirty: false,
+            path,
+        }
     }
 
     #[cfg(test)]
@@ -59,7 +65,13 @@ impl Buffer {
         if lines.is_empty() {
             lines.push(String::new());
         }
-        Buffer { lines, row: 0, col: 0, dirty: false, path }
+        Buffer {
+            lines,
+            row: 0,
+            col: 0,
+            dirty: false,
+            path,
+        }
     }
 
     pub fn text(&self) -> String {
@@ -175,7 +187,10 @@ impl Buffer {
 }
 
 fn char_to_byte(s: &str, char_idx: usize) -> usize {
-    s.char_indices().nth(char_idx).map(|(b, _)| b).unwrap_or(s.len())
+    s.char_indices()
+        .nth(char_idx)
+        .map(|(b, _)| b)
+        .unwrap_or(s.len())
 }
 
 // ============================================================================
@@ -195,7 +210,9 @@ pub fn apply_key(buf: &mut Buffer, key: KeyEvent) -> Action {
         (KeyCode::Char('s'), m) if m.contains(KeyModifiers::CONTROL) => Action::Save,
         (KeyCode::Char('r'), m) if m.contains(KeyModifiers::CONTROL) => Action::Run,
         (KeyCode::Char('q'), m) if m.contains(KeyModifiers::CONTROL) => Action::Quit,
-        (KeyCode::Char(c), m) if !m.contains(KeyModifiers::CONTROL) && !m.contains(KeyModifiers::ALT) => {
+        (KeyCode::Char(c), m)
+            if !m.contains(KeyModifiers::CONTROL) && !m.contains(KeyModifiers::ALT) =>
+        {
             buf.insert_char(c);
             Action::None
         }
@@ -252,7 +269,10 @@ pub fn apply_key(buf: &mut Buffer, key: KeyEvent) -> Action {
 /// Runs the full lex → parse → resolve_user_modules → sema pipeline,
 /// stopping at whichever stage first reports anything — mirrors
 /// `kolom-lsp`'s `analyze()` and `kolom-cli`'s own `check_program`.
-fn build_program(text: &str, dir: Option<&Path>) -> Result<kolom_syntax::ast::Program, Vec<kolom_lexer::Diagnostic>> {
+fn build_program(
+    text: &str,
+    dir: Option<&Path>,
+) -> Result<kolom_syntax::ast::Program, Vec<kolom_lexer::Diagnostic>> {
     let (tokens, lex_errs) = kolom_lexer::lex(text);
     if !lex_errs.is_empty() {
         return Err(lex_errs);
@@ -263,7 +283,11 @@ fn build_program(text: &str, dir: Option<&Path>) -> Result<kolom_syntax::ast::Pr
     }
     if let Some(dir) = dir {
         if let Err(e) = kolom_cli::resolve_user_modules(&mut prog, dir) {
-            return Err(vec![kolom_lexer::Diagnostic { line: 1, col: 1, message: e }]);
+            return Err(vec![kolom_lexer::Diagnostic {
+                line: 1,
+                col: 1,
+                message: e,
+            }]);
         }
     }
     let sema_errs = kolom_sema::analyze(&prog);
@@ -405,7 +429,10 @@ fn render(buf: &Buffer, diags: &[kolom_lexer::Diagnostic]) -> std::io::Result<()
     execute!(out, terminal::Clear(ClearType::All))?;
 
     let start = buf.row.saturating_sub(text_rows.saturating_sub(1));
-    let error_lines: std::collections::HashSet<usize> = diags.iter().map(|d| d.line.saturating_sub(1) as usize).collect();
+    let error_lines: std::collections::HashSet<usize> = diags
+        .iter()
+        .map(|d| d.line.saturating_sub(1) as usize)
+        .collect();
 
     for i in 0..text_rows {
         let line_idx = start + i;
@@ -417,7 +444,14 @@ fn render(buf: &Buffer, diags: &[kolom_lexer::Diagnostic]) -> std::io::Result<()
         if has_err {
             queue!(out, SetForegroundColor(Color::Red))?;
         }
-        queue!(out, Print(format!("{:>3}{} ", line_idx + 1, if has_err { "✗" } else { " " })))?;
+        queue!(
+            out,
+            Print(format!(
+                "{:>3}{} ",
+                line_idx + 1,
+                if has_err { "✗" } else { " " }
+            ))
+        )?;
         if has_err {
             queue!(out, ResetColor)?;
         }
@@ -427,7 +461,11 @@ fn render(buf: &Buffer, diags: &[kolom_lexer::Diagnostic]) -> std::io::Result<()
     }
 
     queue!(out, cursor::MoveTo(0, text_rows as u16))?;
-    queue!(out, SetForegroundColor(Color::Black), SetBackgroundColor(Color::White))?;
+    queue!(
+        out,
+        SetForegroundColor(Color::Black),
+        SetBackgroundColor(Color::White)
+    )?;
     let status = if let Some(d) = diags.first() {
         format!(
             " {}{} — {}:{}: {}  [^S সেভ ^R চালাও ^Q প্রস্থান]",
@@ -533,9 +571,16 @@ mod tests {
         let path = dir.join("save.ক");
         let mut buf = Buffer::from_text("অ্যাপ { }", path.clone());
         buf.dirty = true;
-        let action = apply_key(&mut buf, KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL));
+        let action = apply_key(
+            &mut buf,
+            KeyEvent::new(KeyCode::Char('s'), KeyModifiers::CONTROL),
+        );
         assert_eq!(action, Action::Save);
-        assert_eq!(buf.line(0), "অ্যাপ { }", "Ctrl+S must not fall through to plain insert");
+        assert_eq!(
+            buf.line(0),
+            "অ্যাপ { }",
+            "Ctrl+S must not fall through to plain insert"
+        );
         buf.save().unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "অ্যাপ { }");
         let _ = std::fs::remove_dir_all(&dir);
@@ -552,7 +597,10 @@ mod tests {
     #[test]
     fn apply_key_ctrl_q_requests_quit() {
         let mut buf = Buffer::from_text("", PathBuf::from("t.ক"));
-        let action = apply_key(&mut buf, KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL));
+        let action = apply_key(
+            &mut buf,
+            KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL),
+        );
         assert_eq!(action, Action::Quit);
     }
 
@@ -576,7 +624,8 @@ mod tests {
         // Same fixture kolom-lsp's own test suite uses for this — proves
         // this crate's build_program() does real module resolution too, not
         // just single-file analysis.
-        let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/28_user_module/main.ক");
+        let fixture =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/golden/28_user_module/main.ক");
         let text = std::fs::read_to_string(&fixture).unwrap();
         let dir = fixture.parent().unwrap();
         let diags = analyze_buffer(&text, Some(dir));

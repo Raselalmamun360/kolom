@@ -6,7 +6,9 @@
 //! the UI engine), so neither appears here.
 
 mod harness;
-use harness::{assert_matches_reference, assert_matches_reference_module, assert_matches_reference_with};
+use harness::{
+    assert_matches_reference, assert_matches_reference_module, assert_matches_reference_with,
+};
 
 #[test]
 fn golden_21_stdlib_math() {

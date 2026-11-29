@@ -20,8 +20,11 @@
 //! yet have type-aware callbacks for releasing owning values.
 
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
-use cranelift_codegen::ir::{types, AbiParam, BlockArg, InstBuilder, Signature, StackSlotData, StackSlotKind, Type as ClifType, Value};
 use cranelift_codegen::ir::MemFlagsData;
+use cranelift_codegen::ir::{
+    types, AbiParam, BlockArg, InstBuilder, Signature, StackSlotData, StackSlotKind,
+    Type as ClifType, Value,
+};
 use cranelift_codegen::settings::{self, Configurable};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 use cranelift_module::{DataDescription, DataId, FuncId, Linkage, Module};
@@ -49,7 +52,17 @@ enum CVal {
 
 fn cval_value(v: &CVal) -> Value {
     match v {
-        CVal::Num(x) | CVal::Dec(x) | CVal::Bool(x) | CVal::Ch(x) | CVal::Txt(x) | CVal::Arr(x, _) | CVal::Tuple(x, _) | CVal::Shared(x, _) | CVal::Struct(x, _) | CVal::Enum(x, _) | CVal::Map(x, _, _) => *x,
+        CVal::Num(x)
+        | CVal::Dec(x)
+        | CVal::Bool(x)
+        | CVal::Ch(x)
+        | CVal::Txt(x)
+        | CVal::Arr(x, _)
+        | CVal::Tuple(x, _)
+        | CVal::Shared(x, _)
+        | CVal::Struct(x, _)
+        | CVal::Enum(x, _)
+        | CVal::Map(x, _, _) => *x,
         CVal::Void => panic!("internal: void has no value"),
     }
 }
@@ -72,7 +85,16 @@ fn cval_ty(v: &CVal) -> Ty {
 }
 
 fn is_owning(ty: &Ty) -> bool {
-    matches!(ty, Ty::Txt | Ty::Arr(_) | Ty::Tuple(_) | Ty::Shared(_) | Ty::Struct(_) | Ty::Enum(_) | Ty::Map(_, _))
+    matches!(
+        ty,
+        Ty::Txt
+            | Ty::Arr(_)
+            | Ty::Tuple(_)
+            | Ty::Shared(_)
+            | Ty::Struct(_)
+            | Ty::Enum(_)
+            | Ty::Map(_, _)
+    )
 }
 
 fn tuple_layout_name(items: &[Ty]) -> String {
@@ -80,7 +102,10 @@ fn tuple_layout_name(items: &[Ty]) -> String {
 }
 
 fn is_access_suffix(suffix: &Suffix) -> bool {
-    matches!(suffix, Suffix::Index(..) | Suffix::Field(_) | Suffix::TupleIndex(..))
+    matches!(
+        suffix,
+        Suffix::Index(..) | Suffix::Field(_) | Suffix::TupleIndex(..)
+    )
 }
 
 /// Runtime entry points that can report a failure — the complete set of
@@ -220,7 +245,10 @@ impl Env {
         self.scopes.pop().unwrap_or_default()
     }
     fn insert(&mut self, name: String, sym: Sym) {
-        self.scopes.last_mut().expect("scope stack empty").insert(name, sym);
+        self.scopes
+            .last_mut()
+            .expect("scope stack empty")
+            .insert(name, sym);
     }
     fn lookup(&self, name: &str) -> Option<Sym> {
         for s in self.scopes.iter().rev() {
@@ -246,7 +274,10 @@ fn resolve_type(te: &TypeExpr, enum_names: &HashSet<String>) -> Ty {
         },
         TypeExpr::Array(inner) => Ty::Arr(Box::new(resolve_type(inner, enum_names))),
         TypeExpr::Shared(inner) => Ty::Shared(Box::new(resolve_type(inner, enum_names))),
-        TypeExpr::Map(k, v) => Ty::Map(Box::new(resolve_type(k, enum_names)), Box::new(resolve_type(v, enum_names))),
+        TypeExpr::Map(k, v) => Ty::Map(
+            Box::new(resolve_type(k, enum_names)),
+            Box::new(resolve_type(v, enum_names)),
+        ),
         // First-class function values are interpreter-only for now (see
         // kolom-interp's `Value::Func`) — a program that reaches this type
         // in native codegen fails gracefully at the point of use (`ধরি f =
@@ -255,7 +286,10 @@ fn resolve_type(te: &TypeExpr, enum_names: &HashSet<String>) -> Ty {
         // ভ্যারিয়েবল") rather than here; this arm exists only so the match
         // stays exhaustive.
         TypeExpr::Func(params, ret) => Ty::Func(
-            params.iter().map(|param| resolve_type(param, enum_names)).collect(),
+            params
+                .iter()
+                .map(|param| resolve_type(param, enum_names))
+                .collect(),
             Box::new(resolve_type(ret, enum_names)),
         ),
         // Generics are type-erased (see kolom-sema's `resolve_type` doc
@@ -267,9 +301,16 @@ fn resolve_type(te: &TypeExpr, enum_names: &HashSet<String>) -> Ty {
         TypeExpr::Generic(id, _) if enum_names.contains(&id.name) => Ty::Enum(id.name.clone()),
         TypeExpr::Generic(id, _) => Ty::Struct(id.name.clone()),
         // Tuple types not yet supported in codegen
-        TypeExpr::Tuple(items) => Ty::Tuple(items.iter().map(|item| resolve_type(item, enum_names)).collect()),
+        TypeExpr::Tuple(items) => Ty::Tuple(
+            items
+                .iter()
+                .map(|item| resolve_type(item, enum_names))
+                .collect(),
+        ),
         // Qualified types (module.TypeName) - treat as the type name for now
-        TypeExpr::Qualified(_, name) if enum_names.contains(&name.name) => Ty::Enum(name.name.clone()),
+        TypeExpr::Qualified(_, name) if enum_names.contains(&name.name) => {
+            Ty::Enum(name.name.clone())
+        }
         TypeExpr::Qualified(_, name) => Ty::Struct(name.name.clone()),
     }
 }
@@ -389,7 +430,10 @@ impl Gen {
     /// usable across that poll: the block it was defined in dominates the one
     /// execution continues into.
     fn call_rt(&mut self, b: &mut FunctionBuilder, name: &str, args: &[Value]) -> Value {
-        let id = *self.rt.get(name).unwrap_or_else(|| panic!("internal: unknown runtime fn '{}'", name));
+        let id = *self
+            .rt
+            .get(name)
+            .unwrap_or_else(|| panic!("internal: unknown runtime fn '{}'", name));
         let f = self.module.declare_func_in_func(id, b.func);
         let call = b.ins().call(f, args);
         let out = b.inst_results(call)[0];
@@ -401,7 +445,10 @@ impl Gen {
 
     /// Like `call_rt` but for void-returning imports.
     fn call_rt_void(&mut self, b: &mut FunctionBuilder, name: &str, args: &[Value]) {
-        let id = *self.rt.get(name).unwrap_or_else(|| panic!("internal: unknown runtime fn '{}'", name));
+        let id = *self
+            .rt
+            .get(name)
+            .unwrap_or_else(|| panic!("internal: unknown runtime fn '{}'", name));
         let f = self.module.declare_func_in_func(id, b.func);
         b.ins().call(f, args);
         if FALLIBLE_RT.contains(&name) {
@@ -421,7 +468,17 @@ impl Gen {
     fn clif_types(&self, ty: &Ty) -> Result<Vec<ClifType>, String> {
         Ok(match ty {
             Ty::Null => vec![],
-            Ty::Num | Ty::Dec | Ty::Bool | Ty::Ch | Ty::Txt | Ty::Arr(_) | Ty::Tuple(_) | Ty::Shared(_) | Ty::Struct(_) | Ty::Enum(_) | Ty::Map(_, _) => vec![self.clif_ty_of(ty)],
+            Ty::Num
+            | Ty::Dec
+            | Ty::Bool
+            | Ty::Ch
+            | Ty::Txt
+            | Ty::Arr(_)
+            | Ty::Tuple(_)
+            | Ty::Shared(_)
+            | Ty::Struct(_)
+            | Ty::Enum(_)
+            | Ty::Map(_, _) => vec![self.clif_ty_of(ty)],
             other => return Err(format!("M3 codegen: টাইপ '{}' এখনো সমর্থিত নয়", other)),
         })
     }
@@ -459,21 +516,45 @@ impl Gen {
     fn ensure_type_layouts(&mut self, ty: &Ty) -> Result<(), String> {
         match ty {
             Ty::Tuple(items) => {
-                for item in items { self.ensure_type_layouts(item)?; }
+                for item in items {
+                    self.ensure_type_layouts(item)?;
+                }
                 let name = tuple_layout_name(items);
                 if !self.structs.contains_key(&name) {
                     let mut sig = self.module.make_signature();
                     sig.params.push(AbiParam::new(self.ptr_ty));
-                    let drop_id = self.module.declare_function(&mangle_drop(&name), Linkage::Local, &sig).map_err(|e| e.to_string())?;
-                    let full_decref_id = self.module.declare_function(&mangle_full_decref(&name), Linkage::Local, &sig).map_err(|e| e.to_string())?;
-                    let fields = items.iter().enumerate().map(|(idx, item)| (idx.to_string(), item.clone())).collect();
-                    self.structs.insert(name, StructLayout { fields, drop_id, full_decref_id });
+                    let drop_id = self
+                        .module
+                        .declare_function(&mangle_drop(&name), Linkage::Local, &sig)
+                        .map_err(|e| e.to_string())?;
+                    let full_decref_id = self
+                        .module
+                        .declare_function(&mangle_full_decref(&name), Linkage::Local, &sig)
+                        .map_err(|e| e.to_string())?;
+                    let fields = items
+                        .iter()
+                        .enumerate()
+                        .map(|(idx, item)| (idx.to_string(), item.clone()))
+                        .collect();
+                    self.structs.insert(
+                        name,
+                        StructLayout {
+                            fields,
+                            drop_id,
+                            full_decref_id,
+                        },
+                    );
                 }
             }
             Ty::Arr(inner) | Ty::Shared(inner) => self.ensure_type_layouts(inner)?,
-            Ty::Map(key, value) => { self.ensure_type_layouts(key)?; self.ensure_type_layouts(value)?; }
+            Ty::Map(key, value) => {
+                self.ensure_type_layouts(key)?;
+                self.ensure_type_layouts(value)?;
+            }
             Ty::Func(params, ret) => {
-                for param in params { self.ensure_type_layouts(param)?; }
+                for param in params {
+                    self.ensure_type_layouts(param)?;
+                }
                 self.ensure_type_layouts(ret)?;
             }
             _ => {}
@@ -488,7 +569,8 @@ impl Gen {
     }
 
     fn store_cval(&mut self, b: &mut FunctionBuilder, val: &CVal, addr: Value, offset: i32) {
-        b.ins().store(MemFlagsData::trusted(), cval_value(val), addr, offset);
+        b.ins()
+            .store(MemFlagsData::trusted(), cval_value(val), addr, offset);
     }
 
     /// Generic refcount bump — every heap type's allocation starts with the
@@ -513,7 +595,11 @@ impl Gen {
                 b.ins().call(f, &[val]);
             }
             Ty::Struct(name) => {
-                let layout = self.structs.get(name).cloned().ok_or_else(|| format!("অজানা struct '{}'", name))?;
+                let layout = self
+                    .structs
+                    .get(name)
+                    .cloned()
+                    .ok_or_else(|| format!("অজানা struct '{}'", name))?;
                 let field_count = layout.fields.len() as i64;
                 let drop_fref = self.module.declare_func_in_func(layout.drop_id, b.func);
                 let drop_addr = b.ins().func_addr(self.ptr_ty, drop_fref);
@@ -522,7 +608,11 @@ impl Gen {
                 b.ins().call(f, &[val, fc_const, drop_addr]);
             }
             Ty::Enum(name) => {
-                let layout = self.enums.get(name).cloned().ok_or_else(|| format!("অজানা enum '{}'", name))?;
+                let layout = self
+                    .enums
+                    .get(name)
+                    .cloned()
+                    .ok_or_else(|| format!("অজানা enum '{}'", name))?;
                 let drop_fref = self.module.declare_func_in_func(layout.drop_id, b.func);
                 let drop_addr = b.ins().func_addr(self.ptr_ty, drop_fref);
                 let field_count = b.ins().iconst(types::I64, (layout.max_payload + 1) as i64);
@@ -532,7 +622,11 @@ impl Gen {
             Ty::Tuple(items) => {
                 self.ensure_type_layouts(ty)?;
                 let name = tuple_layout_name(items);
-                let layout = self.structs.get(&name).cloned().expect("tuple layout registered");
+                let layout = self
+                    .structs
+                    .get(&name)
+                    .cloned()
+                    .expect("tuple layout registered");
                 let field_count = layout.fields.len() as i64;
                 let drop_fref = self.module.declare_func_in_func(layout.drop_id, b.func);
                 let drop_addr = b.ins().func_addr(self.ptr_ty, drop_fref);
@@ -569,37 +663,71 @@ impl Gen {
             Ty::Tuple(items) => {
                 self.ensure_type_layouts(ty)?;
                 let name = tuple_layout_name(items);
-                let layout = self.structs.get(&name).cloned().expect("tuple layout registered");
-                let f = self.module.declare_func_in_func(layout.full_decref_id, b.func);
+                let layout = self
+                    .structs
+                    .get(&name)
+                    .cloned()
+                    .expect("tuple layout registered");
+                let f = self
+                    .module
+                    .declare_func_in_func(layout.full_decref_id, b.func);
                 b.ins().func_addr(self.ptr_ty, f)
             }
             Ty::Struct(name) => {
-                let layout = self.structs.get(name).cloned().ok_or_else(|| format!("অজানা struct '{}'", name))?;
-                let f = self.module.declare_func_in_func(layout.full_decref_id, b.func);
+                let layout = self
+                    .structs
+                    .get(name)
+                    .cloned()
+                    .ok_or_else(|| format!("অজানা struct '{}'", name))?;
+                let f = self
+                    .module
+                    .declare_func_in_func(layout.full_decref_id, b.func);
                 b.ins().func_addr(self.ptr_ty, f)
             }
             Ty::Enum(name) => {
-                let layout = self.enums.get(name).cloned().ok_or_else(|| format!("অজানা enum '{}'", name))?;
-                let f = self.module.declare_func_in_func(layout.full_decref_id, b.func);
+                let layout = self
+                    .enums
+                    .get(name)
+                    .cloned()
+                    .ok_or_else(|| format!("অজানা enum '{}'", name))?;
+                let f = self
+                    .module
+                    .declare_func_in_func(layout.full_decref_id, b.func);
                 b.ins().func_addr(self.ptr_ty, f)
             }
             _ => return Err("M2 codegen: এই উপাদান টাইপ এখনো সমর্থিত নয়".into()),
         })
     }
 
-    fn bind_param(&self, b: &mut FunctionBuilder, ty: &Ty, block_params: &[Value], pidx: &mut usize) -> Sym {
+    fn bind_param(
+        &self,
+        b: &mut FunctionBuilder,
+        ty: &Ty,
+        block_params: &[Value],
+        pidx: &mut usize,
+    ) -> Sym {
         let cty = self.clif_ty_of(ty);
         let var = b.declare_var(cty);
         b.def_var(var, block_params[*pidx]);
         *pidx += 1;
-        Sym { ty: ty.clone(), var }
+        Sym {
+            ty: ty.clone(),
+            var,
+        }
     }
 
-    fn lower_lit(&mut self, b: &mut FunctionBuilder, lit: &Lit, env: &mut Env) -> Result<CVal, String> {
+    fn lower_lit(
+        &mut self,
+        b: &mut FunctionBuilder,
+        lit: &Lit,
+        env: &mut Env,
+    ) -> Result<CVal, String> {
         match lit {
             Lit::Int(i) => Ok(CVal::Num(b.ins().iconst(types::I64, *i))),
             Lit::Float(f) => Ok(CVal::Dec(b.ins().f64const(*f))),
-            Lit::Bool(v) => Ok(CVal::Bool(b.ins().iconst(types::I8, if *v { 1 } else { 0 }))),
+            Lit::Bool(v) => Ok(CVal::Bool(
+                b.ins().iconst(types::I8, if *v { 1 } else { 0 }),
+            )),
             Lit::Char(c) => Ok(CVal::Ch(b.ins().iconst(types::I64, *c as u32 as i64))),
             Lit::Str(s) => self.make_str(b, s.as_bytes()),
             Lit::Array(elems) => self.lower_array_lit(b, elems, env),
@@ -612,10 +740,15 @@ impl Gen {
     fn make_str(&mut self, b: &mut FunctionBuilder, bytes: &[u8]) -> Result<CVal, String> {
         let name = format!("str${}", self.str_counter);
         self.str_counter += 1;
-        let data_id = self.module.declare_data(&name, Linkage::Local, false, false).map_err(|e| e.to_string())?;
+        let data_id = self
+            .module
+            .declare_data(&name, Linkage::Local, false, false)
+            .map_err(|e| e.to_string())?;
         let mut dd = DataDescription::new();
         dd.define(bytes.to_vec().into_boxed_slice());
-        self.module.define_data(data_id, &dd).map_err(|e| e.to_string())?;
+        self.module
+            .define_data(data_id, &dd)
+            .map_err(|e| e.to_string())?;
         let local = self.module.declare_data_in_func(data_id, b.func);
         let static_ptr = b.ins().symbol_value(self.ptr_ty, local);
         let len = b.ins().iconst(types::I64, bytes.len() as i64);
@@ -627,7 +760,11 @@ impl Gen {
     /// A zero-length array of `elem_ty`, for `[]` written against a
     /// `: Type[]` annotation (`grammer.md` §১১.৪) — the only place an empty
     /// `ArrayLiteral` carries no element type of its own to infer from.
-    fn lower_empty_array_lit(&mut self, b: &mut FunctionBuilder, elem_ty: Ty) -> Result<CVal, String> {
+    fn lower_empty_array_lit(
+        &mut self,
+        b: &mut FunctionBuilder,
+        elem_ty: Ty,
+    ) -> Result<CVal, String> {
         let drop_addr = self.drop_addr_for(b, &elem_ty)?;
         let es_const = b.ins().iconst(types::I64, 8);
         let len_const = b.ins().iconst(types::I64, 0);
@@ -636,7 +773,12 @@ impl Gen {
         Ok(CVal::Arr(b.inst_results(call)[0], Box::new(elem_ty)))
     }
 
-    fn lower_array_lit(&mut self, b: &mut FunctionBuilder, elems: &[Expr], env: &mut Env) -> Result<CVal, String> {
+    fn lower_array_lit(
+        &mut self,
+        b: &mut FunctionBuilder,
+        elems: &[Expr],
+        env: &mut Env,
+    ) -> Result<CVal, String> {
         if elems.is_empty() {
             return Err("M2 codegen: খালি array literal-এর টাইপ অনুমান করা যায় না — ': Type[]' টীকা দিন, যেমন `ধরি x: সংখ্যা[] = []`".into());
         }
@@ -662,20 +804,35 @@ impl Gen {
         Ok(CVal::Arr(arr_ptr, Box::new(elem_ty)))
     }
 
-    fn lower_tuple_lit(&mut self, b: &mut FunctionBuilder, elems: &[Expr], env: &mut Env) -> Result<CVal, String> {
+    fn lower_tuple_lit(
+        &mut self,
+        b: &mut FunctionBuilder,
+        elems: &[Expr],
+        env: &mut Env,
+    ) -> Result<CVal, String> {
         let mut vals = Vec::with_capacity(elems.len());
-        for elem in elems { vals.push(self.lower_expr_for_binding(b, elem, env)?); }
+        for elem in elems {
+            vals.push(self.lower_expr_for_binding(b, elem, env)?);
+        }
         let items: Vec<Ty> = vals.iter().map(cval_ty).collect();
         self.ensure_type_layouts(&Ty::Tuple(items.clone()))?;
         let count = b.ins().iconst(types::I64, items.len() as i64);
         let newf = self.module.declare_func_in_func(self.struct_new, b.func);
         let call = b.ins().call(newf, &[count]);
         let ptr = b.inst_results(call)[0];
-        for (idx, val) in vals.iter().enumerate() { self.store_cval(b, val, ptr, (8 + idx * 8) as i32); }
+        for (idx, val) in vals.iter().enumerate() {
+            self.store_cval(b, val, ptr, (8 + idx * 8) as i32);
+        }
         Ok(CVal::Tuple(ptr, items))
     }
 
-    fn lower_unary(&mut self, b: &mut FunctionBuilder, op: UnaryOp, inner: &Expr, env: &mut Env) -> Result<CVal, String> {
+    fn lower_unary(
+        &mut self,
+        b: &mut FunctionBuilder,
+        op: UnaryOp,
+        inner: &Expr,
+        env: &mut Env,
+    ) -> Result<CVal, String> {
         let v = self.lower_expr(b, inner, env)?;
         match (op, v) {
             (UnaryOp::Neg, CVal::Num(x)) => Ok(CVal::Num(b.ins().ineg(x))),
@@ -693,7 +850,13 @@ impl Gen {
     /// (`language.md` §৬ documents `%` as working on `দশমিক` same as every
     /// other arithmetic operator, so this needs to actually work, not just
     /// the ops that happened to map onto a single Cranelift instruction).
-    fn dec_binop_or_mod(&mut self, b: &mut FunctionBuilder, op: BinOp, a: Value, c: Value) -> Result<CVal, String> {
+    fn dec_binop_or_mod(
+        &mut self,
+        b: &mut FunctionBuilder,
+        op: BinOp,
+        a: Value,
+        c: Value,
+    ) -> Result<CVal, String> {
         if op == BinOp::Mod {
             Ok(CVal::Dec(self.call_rt(b, "kl_math_fmod", &[a, c])))
         } else {
@@ -701,7 +864,14 @@ impl Gen {
         }
     }
 
-    fn lower_binary(&mut self, b: &mut FunctionBuilder, op: BinOp, l: &Expr, r: &Expr, env: &mut Env) -> Result<CVal, String> {
+    fn lower_binary(
+        &mut self,
+        b: &mut FunctionBuilder,
+        op: BinOp,
+        l: &Expr,
+        r: &Expr,
+        env: &mut Env,
+    ) -> Result<CVal, String> {
         let lv = self.lower_expr(b, l, env)?;
         let rv = self.lower_expr(b, r, env)?;
         match (lv, rv) {
@@ -732,7 +902,11 @@ impl Gen {
                 BinOp::Lt => Ok(CVal::Bool(b.ins().icmp(IntCC::SignedLessThan, a, c))),
                 BinOp::Gt => Ok(CVal::Bool(b.ins().icmp(IntCC::SignedGreaterThan, a, c))),
                 BinOp::Le => Ok(CVal::Bool(b.ins().icmp(IntCC::SignedLessThanOrEqual, a, c))),
-                BinOp::Ge => Ok(CVal::Bool(b.ins().icmp(IntCC::SignedGreaterThanOrEqual, a, c))),
+                BinOp::Ge => Ok(CVal::Bool(b.ins().icmp(
+                    IntCC::SignedGreaterThanOrEqual,
+                    a,
+                    c,
+                ))),
                 _ => Err("'অক্ষর'-এ শুধু তুলনা সমর্থিত".into()),
             },
             (CVal::Txt(a), CVal::Txt(c)) => match op {
@@ -780,7 +954,12 @@ impl Gen {
     /// every call site that stores a value into new persistent storage
     /// (`ধরি`/reassignment/array-element-write/field-write/`শেয়ার_করো`/
     /// struct-construction args/array-literal elements).
-    fn lower_expr_for_binding(&mut self, b: &mut FunctionBuilder, e: &Expr, env: &mut Env) -> Result<CVal, String> {
+    fn lower_expr_for_binding(
+        &mut self,
+        b: &mut FunctionBuilder,
+        e: &Expr,
+        env: &mut Env,
+    ) -> Result<CVal, String> {
         let v = self.lower_expr(b, e, env)?;
         let is_borrowed = match &e.kind {
             ExprKind::Ident(_) | ExprKind::Qualified { .. } => true,
@@ -800,7 +979,12 @@ impl Gen {
         Ok(v)
     }
 
-    fn lower_length(&mut self, b: &mut FunctionBuilder, args: &[Expr], env: &mut Env) -> Result<CVal, String> {
+    fn lower_length(
+        &mut self,
+        b: &mut FunctionBuilder,
+        args: &[Expr],
+        env: &mut Env,
+    ) -> Result<CVal, String> {
         if args.len() != 1 {
             return Err("M2 codegen: দৈর্ঘ্য() ঠিক একটি আর্গুমেন্ট নেয়".into());
         }
@@ -818,7 +1002,12 @@ impl Gen {
         }
     }
 
-    fn lower_map_new(&mut self, b: &mut FunctionBuilder, key_ty: &Ty, val_ty: &Ty) -> Result<CVal, String> {
+    fn lower_map_new(
+        &mut self,
+        b: &mut FunctionBuilder,
+        key_ty: &Ty,
+        val_ty: &Ty,
+    ) -> Result<CVal, String> {
         let key_kind = match key_ty {
             Ty::Txt => 0i64,
             Ty::Num => 1i64,
@@ -826,7 +1015,11 @@ impl Gen {
         };
         let kk = b.ins().iconst(types::I64, key_kind);
         let ptr = self.call_rt(b, "kl_map_new", &[kk]);
-        Ok(CVal::Map(ptr, Box::new(key_ty.clone()), Box::new(val_ty.clone())))
+        Ok(CVal::Map(
+            ptr,
+            Box::new(key_ty.clone()),
+            Box::new(val_ty.clone()),
+        ))
     }
 
     fn map_key_bits(&mut self, _b: &mut FunctionBuilder, key: &CVal) -> Result<Value, String> {
@@ -837,7 +1030,12 @@ impl Gen {
         }
     }
 
-    fn lower_map_contains(&mut self, b: &mut FunctionBuilder, args: &[Expr], env: &mut Env) -> Result<CVal, String> {
+    fn lower_map_contains(
+        &mut self,
+        b: &mut FunctionBuilder,
+        args: &[Expr],
+        env: &mut Env,
+    ) -> Result<CVal, String> {
         if args.len() != 2 {
             return Err("M3 codegen: আছে_কি() ২টি আর্গুমেন্ট নেয়".into());
         }
@@ -854,7 +1052,12 @@ impl Gen {
         Ok(CVal::Bool(found))
     }
 
-    fn lower_map_keys(&mut self, b: &mut FunctionBuilder, args: &[Expr], env: &mut Env) -> Result<CVal, String> {
+    fn lower_map_keys(
+        &mut self,
+        b: &mut FunctionBuilder,
+        args: &[Expr],
+        env: &mut Env,
+    ) -> Result<CVal, String> {
         if args.len() != 1 {
             return Err("M3 codegen: চাবি_গুলো() ১টি আর্গুমেন্ট নেয়".into());
         }
@@ -867,7 +1070,12 @@ impl Gen {
         Ok(CVal::Arr(arr_ptr, Box::new(Ty::Txt)))
     }
 
-    fn lower_map_delete_key(&mut self, b: &mut FunctionBuilder, args: &[Expr], env: &mut Env) -> Result<CVal, String> {
+    fn lower_map_delete_key(
+        &mut self,
+        b: &mut FunctionBuilder,
+        args: &[Expr],
+        env: &mut Env,
+    ) -> Result<CVal, String> {
         if args.len() != 2 {
             return Err("M3 codegen: চাবি_মুছো() ২টি আর্গুমেন্ট নেয়".into());
         }
@@ -882,7 +1090,12 @@ impl Gen {
         Ok(CVal::Void)
     }
 
-    fn lower_copy(&mut self, b: &mut FunctionBuilder, args: &[Expr], env: &mut Env) -> Result<CVal, String> {
+    fn lower_copy(
+        &mut self,
+        b: &mut FunctionBuilder,
+        args: &[Expr],
+        env: &mut Env,
+    ) -> Result<CVal, String> {
         if args.len() != 1 {
             return Err("M2 codegen: কপি() ঠিক একটি আর্গুমেন্ট নেয়".into());
         }
@@ -900,7 +1113,12 @@ impl Gen {
     /// Non-mutating: returns a fresh sorted array, source untouched. The
     /// element type is fixed by sema at compile time, so this picks a
     /// specific runtime entry point rather than needing one polymorphic fn.
-    fn lower_sort(&mut self, b: &mut FunctionBuilder, args: &[Expr], env: &mut Env) -> Result<CVal, String> {
+    fn lower_sort(
+        &mut self,
+        b: &mut FunctionBuilder,
+        args: &[Expr],
+        env: &mut Env,
+    ) -> Result<CVal, String> {
         if args.len() != 1 {
             return Err("M2 codegen: সাজাও() ঠিক একটি আর্গুমেন্ট নেয়".into());
         }
@@ -911,7 +1129,11 @@ impl Gen {
                     Ty::Num => "kl_sort_num",
                     Ty::Dec => "kl_sort_dec",
                     Ty::Txt => "kl_sort_txt",
-                    _ => return Err("M2 codegen: সাজাও() শুধু 'সংখ্যা[]'/'দশমিক[]'/'লেখা[]'-এ সমর্থিত".into()),
+                    _ => {
+                        return Err(
+                            "M2 codegen: সাজাও() শুধু 'সংখ্যা[]'/'দশমিক[]'/'লেখা[]'-এ সমর্থিত".into()
+                        )
+                    }
                 };
                 Ok(CVal::Arr(self.call_rt(b, rt, &[ptr]), elem_ty))
             }
@@ -922,7 +1144,12 @@ impl Gen {
     /// `যোগ_করো(arr, item)` — mutates an array lvalue via `kl_arr_push_grow`.
     /// Growth may `realloc`, so the returned pointer is written back to the
     /// local or container slot from which the array was read.
-    fn lower_push(&mut self, b: &mut FunctionBuilder, args: &[Expr], env: &mut Env) -> Result<CVal, String> {
+    fn lower_push(
+        &mut self,
+        b: &mut FunctionBuilder,
+        args: &[Expr],
+        env: &mut Env,
+    ) -> Result<CVal, String> {
         if args.len() != 2 {
             return Err("M2 codegen: যোগ_করো() ঠিক দুইটি আর্গুমেন্ট নেয়".into());
         }
@@ -946,9 +1173,16 @@ impl Gen {
         Ok(CVal::Void)
     }
 
-    fn lower_array_location(&mut self, b: &mut FunctionBuilder, target: &Expr, env: &mut Env) -> Result<(Ty, Value, ArrayLocation), String> {
+    fn lower_array_location(
+        &mut self,
+        b: &mut FunctionBuilder,
+        target: &Expr,
+        env: &mut Env,
+    ) -> Result<(Ty, Value, ArrayLocation), String> {
         if let ExprKind::Ident(id) = &target.kind {
-            let sym = env.lookup(&id.name).ok_or_else(|| format!("অজানা ভ্যারিয়েবল '{}'", id.name))?;
+            let sym = env
+                .lookup(&id.name)
+                .ok_or_else(|| format!("অজানা ভ্যারিয়েবল '{}'", id.name))?;
             if let Ty::Arr(elem_ty) = sym.ty {
                 return Ok((*elem_ty, b.use_var(sym.var), ArrayLocation::Local(sym.var)));
             }
@@ -957,14 +1191,23 @@ impl Gen {
 
         let (base, suffixes) = match &target.kind {
             ExprKind::Qualified { module, name } => (
-                Expr { kind: ExprKind::Ident(module.clone()), pos: target.pos },
+                Expr {
+                    kind: ExprKind::Ident(module.clone()),
+                    pos: target.pos,
+                },
                 vec![Suffix::Field(name.clone())],
             ),
             ExprKind::Postfix(base, suffixes) => ((**base).clone(), suffixes.clone()),
-            _ => return Err("M2 codegen: যোগ_করো()-এর প্রথম আর্গুমেন্ট একটি পরিবর্তনযোগ্য অ্যারে হতে হবে".into()),
+            _ => {
+                return Err(
+                    "M2 codegen: যোগ_করো()-এর প্রথম আর্গুমেন্ট একটি পরিবর্তনযোগ্য অ্যারে হতে হবে".into(),
+                )
+            }
         };
         if suffixes.is_empty() || !suffixes.iter().all(is_access_suffix) {
-            return Err("M2 codegen: যোগ_করো()-এর প্রথম আর্গুমেন্ট একটি পরিবর্তনযোগ্য অ্যারে হতে হবে".into());
+            return Err(
+                "M2 codegen: যোগ_করো()-এর প্রথম আর্গুমেন্ট একটি পরিবর্তনযোগ্য অ্যারে হতে হবে".into(),
+            );
         }
 
         let mut current = self.lower_expr(b, &base, env)?;
@@ -979,11 +1222,21 @@ impl Gen {
             let is_last = index + 1 == suffixes.len();
             let (slot, ty) = match (suffix, current.clone()) {
                 (Suffix::Field(field), CVal::Struct(ptr, name)) => {
-                    let layout = self.structs.get(&name).cloned().ok_or_else(|| format!("অজানা struct '{}'", name))?;
-                    let field_index = layout.fields.iter().position(|(field_name, _)| field_name == &field.name)
+                    let layout = self
+                        .structs
+                        .get(&name)
+                        .cloned()
+                        .ok_or_else(|| format!("অজানা struct '{}'", name))?;
+                    let field_index = layout
+                        .fields
+                        .iter()
+                        .position(|(field_name, _)| field_name == &field.name)
                         .ok_or_else(|| format!("'{}'-এ '{}' ফিল্ড নেই", name, field.name))?;
                     let offset = b.ins().iconst(self.ptr_ty, (8 + field_index * 8) as i64);
-                    (b.ins().iadd(ptr, offset), layout.fields[field_index].1.clone())
+                    (
+                        b.ins().iadd(ptr, offset),
+                        layout.fields[field_index].1.clone(),
+                    )
                 }
                 (Suffix::Index(ix, _), CVal::Arr(ptr, elem_ty)) => {
                     let ix = self.lower_expr_num(b, ix, env)?;
@@ -1004,21 +1257,41 @@ impl Gen {
                     (slot, *val_ty)
                 }
                 (Suffix::TupleIndex(tuple_index, _), CVal::Tuple(ptr, items)) => {
-                    let ty = items.get(*tuple_index as usize)
-                        .ok_or_else(|| format!("টাপল ইন্ডেক্স {} বাইরে", tuple_index))?.clone();
-                    let offset = b.ins().iconst(self.ptr_ty, (8 + *tuple_index as usize * 8) as i64);
+                    let ty = items
+                        .get(*tuple_index as usize)
+                        .ok_or_else(|| format!("টাপল ইন্ডেক্স {} বাইরে", tuple_index))?
+                        .clone();
+                    let offset = b
+                        .ins()
+                        .iconst(self.ptr_ty, (8 + *tuple_index as usize * 8) as i64);
                     (b.ins().iadd(ptr, offset), ty)
                 }
                 (Suffix::TupleIndex(tuple_index, _), CVal::Struct(ptr, name)) => {
-                    let layout = self.structs.get(&name).cloned().ok_or_else(|| format!("অজানা struct '{}'", name))?;
-                    let ty = layout.fields.get(*tuple_index as usize)
-                        .ok_or_else(|| format!("টাপল ইন্ডেক্স {} বাইরে", tuple_index))?.1.clone();
-                    let offset = b.ins().iconst(self.ptr_ty, (8 + *tuple_index as usize * 8) as i64);
+                    let layout = self
+                        .structs
+                        .get(&name)
+                        .cloned()
+                        .ok_or_else(|| format!("অজানা struct '{}'", name))?;
+                    let ty = layout
+                        .fields
+                        .get(*tuple_index as usize)
+                        .ok_or_else(|| format!("টাপল ইন্ডেক্স {} বাইরে", tuple_index))?
+                        .1
+                        .clone();
+                    let offset = b
+                        .ins()
+                        .iconst(self.ptr_ty, (8 + *tuple_index as usize * 8) as i64);
                     (b.ins().iadd(ptr, offset), ty)
                 }
-                (Suffix::Field(_), _) => return Err("M2 codegen: '.' শুধু struct-এ ব্যবহার করা যায়".into()),
-                (Suffix::Index(..), _) => return Err("M2 codegen: '[]' শুধু array বা ম্যাপে ব্যবহার করা যায়".into()),
-                (Suffix::TupleIndex(..), _) => return Err("M2 codegen: tuple index শুধু tuple-এ ব্যবহার করা যায়".into()),
+                (Suffix::Field(_), _) => {
+                    return Err("M2 codegen: '.' শুধু struct-এ ব্যবহার করা যায়".into())
+                }
+                (Suffix::Index(..), _) => {
+                    return Err("M2 codegen: '[]' শুধু array বা ম্যাপে ব্যবহার করা যায়".into())
+                }
+                (Suffix::TupleIndex(..), _) => {
+                    return Err("M2 codegen: tuple index শুধু tuple-এ ব্যবহার করা যায়".into())
+                }
                 (Suffix::Call(..), _) => unreachable!("filtered out by is_access_suffix"),
             };
             if is_last {
@@ -1039,7 +1312,12 @@ impl Gen {
         Ok((*elem_ty, arr_ptr, ArrayLocation::Slot(slot)))
     }
 
-    fn lower_to_text(&mut self, b: &mut FunctionBuilder, args: &[Expr], env: &mut Env) -> Result<CVal, String> {
+    fn lower_to_text(
+        &mut self,
+        b: &mut FunctionBuilder,
+        args: &[Expr],
+        env: &mut Env,
+    ) -> Result<CVal, String> {
         if args.len() != 1 {
             return Err("M2 codegen: লেখায়() ঠিক একটি আর্গুমেন্ট নেয়".into());
         }
@@ -1058,7 +1336,13 @@ impl Gen {
     }
 
     /// `সংখ্যায়`/`দশমিকে` — `লেখায়`'s inverse. `want_dec` picks which.
-    fn lower_parse(&mut self, b: &mut FunctionBuilder, args: &[Expr], env: &mut Env, want_dec: bool) -> Result<CVal, String> {
+    fn lower_parse(
+        &mut self,
+        b: &mut FunctionBuilder,
+        args: &[Expr],
+        env: &mut Env,
+        want_dec: bool,
+    ) -> Result<CVal, String> {
         if args.len() != 1 {
             return Err("M2 codegen: সংখ্যায়()/দশমিকে() ঠিক একটি আর্গুমেন্ট নেয়".into());
         }
@@ -1070,7 +1354,12 @@ impl Gen {
         }
     }
 
-    fn lower_share(&mut self, b: &mut FunctionBuilder, args: &[Expr], env: &mut Env) -> Result<CVal, String> {
+    fn lower_share(
+        &mut self,
+        b: &mut FunctionBuilder,
+        args: &[Expr],
+        env: &mut Env,
+    ) -> Result<CVal, String> {
         if args.len() != 1 {
             return Err("M2 codegen: শেয়ার_করো() ঠিক একটি আর্গুমেন্ট নেয়".into());
         }
@@ -1081,10 +1370,13 @@ impl Gen {
         let newf = self.module.declare_func_in_func(self.shared_new, b.func);
         let call = b.ins().call(newf, &[size_c, drop_addr]);
         let box_ptr = b.inst_results(call)[0];
-        let pf = self.module.declare_func_in_func(self.shared_payload_ptr, b.func);
+        let pf = self
+            .module
+            .declare_func_in_func(self.shared_payload_ptr, b.func);
         let pcall = b.ins().call(pf, &[box_ptr]);
         let payload_addr = b.inst_results(pcall)[0];
-        b.ins().store(MemFlagsData::trusted(), cval_value(&v), payload_addr, 0);
+        b.ins()
+            .store(MemFlagsData::trusted(), cval_value(&v), payload_addr, 0);
         Ok(CVal::Shared(box_ptr, Box::new(inner_ty)))
     }
 
@@ -1094,15 +1386,25 @@ impl Gen {
     /// own reference, and the caller now holds an independent one, exactly
     /// as reading a struct field or array element does elsewhere in this
     /// backend.
-    fn lower_shared_get(&mut self, b: &mut FunctionBuilder, args: &[Expr], env: &mut Env) -> Result<CVal, String> {
+    fn lower_shared_get(
+        &mut self,
+        b: &mut FunctionBuilder,
+        args: &[Expr],
+        env: &mut Env,
+    ) -> Result<CVal, String> {
         if args.len() != 1 {
-            return Err(format!("M2 codegen: 'মান' ১টি আর্গুমেন্ট নেয়, {}টি পেয়েছে", args.len()));
+            return Err(format!(
+                "M2 codegen: 'মান' ১টি আর্গুমেন্ট নেয়, {}টি পেয়েছে",
+                args.len()
+            ));
         }
         let cell = self.lower_expr(b, &args[0], env)?;
         let CVal::Shared(box_ptr, inner_ty) = cell else {
             return Err("M2 codegen: 'মান' 'শেয়ার' মান নেয়".into());
         };
-        let pf = self.module.declare_func_in_func(self.shared_payload_ptr, b.func);
+        let pf = self
+            .module
+            .declare_func_in_func(self.shared_payload_ptr, b.func);
         let call = b.ins().call(pf, &[box_ptr]);
         let payload_addr = b.inst_results(call)[0];
         let v = self.load_cval(b, &inner_ty, payload_addr, 0);
@@ -1118,16 +1420,26 @@ impl Gen {
     /// incref'd only when it names an existing binding (`lower_expr_for_binding`,
     /// the same rule `ধরি x = y` uses) — a freshly-constructed value moves in
     /// at its already-correct refcount of one.
-    fn lower_shared_set(&mut self, b: &mut FunctionBuilder, args: &[Expr], env: &mut Env) -> Result<CVal, String> {
+    fn lower_shared_set(
+        &mut self,
+        b: &mut FunctionBuilder,
+        args: &[Expr],
+        env: &mut Env,
+    ) -> Result<CVal, String> {
         if args.len() != 2 {
-            return Err(format!("M2 codegen: 'বসাও' ২টি আর্গুমেন্ট নেয়, {}টি পেয়েছে", args.len()));
+            return Err(format!(
+                "M2 codegen: 'বসাও' ২টি আর্গুমেন্ট নেয়, {}টি পেয়েছে",
+                args.len()
+            ));
         }
         let cell = self.lower_expr(b, &args[0], env)?;
         let CVal::Shared(box_ptr, inner_ty) = cell else {
             return Err("M2 codegen: 'বসাও'-এর প্রথম আর্গুমেন্ট 'শেয়ার' হতে হবে".into());
         };
         let new_v = self.lower_expr_for_binding(b, &args[1], env)?;
-        let pf = self.module.declare_func_in_func(self.shared_payload_ptr, b.func);
+        let pf = self
+            .module
+            .declare_func_in_func(self.shared_payload_ptr, b.func);
         let call = b.ins().call(pf, &[box_ptr]);
         let payload_addr = b.inst_results(call)[0];
         if is_owning(&inner_ty) {
@@ -1138,10 +1450,24 @@ impl Gen {
         Ok(CVal::Void)
     }
 
-    fn lower_struct_new(&mut self, b: &mut FunctionBuilder, name: &str, args: &[Expr], env: &mut Env) -> Result<CVal, String> {
-        let layout = self.structs.get(name).cloned().ok_or_else(|| format!("অজানা struct '{}'", name))?;
+    fn lower_struct_new(
+        &mut self,
+        b: &mut FunctionBuilder,
+        name: &str,
+        args: &[Expr],
+        env: &mut Env,
+    ) -> Result<CVal, String> {
+        let layout = self
+            .structs
+            .get(name)
+            .cloned()
+            .ok_or_else(|| format!("অজানা struct '{}'", name))?;
         if args.len() != layout.fields.len() {
-            return Err(format!("M2 codegen: '{}' গঠনকারীতে {}টি আর্গুমেন্ট দরকার", name, layout.fields.len()));
+            return Err(format!(
+                "M2 codegen: '{}' গঠনকারীতে {}টি আর্গুমেন্ট দরকার",
+                name,
+                layout.fields.len()
+            ));
         }
         let fc_const = b.ins().iconst(types::I64, layout.fields.len() as i64);
         let newf = self.module.declare_func_in_func(self.struct_new, b.func);
@@ -1166,10 +1492,25 @@ impl Gen {
         })
     }
 
-    fn lower_enum_new(&mut self, b: &mut FunctionBuilder, enum_name: &str, variant: &EnumVariantLayout, args: &[Expr], env: &mut Env) -> Result<CVal, String> {
-        let layout = self.enums.get(enum_name).cloned().ok_or_else(|| format!("অজানা enum '{}'", enum_name))?;
+    fn lower_enum_new(
+        &mut self,
+        b: &mut FunctionBuilder,
+        enum_name: &str,
+        variant: &EnumVariantLayout,
+        args: &[Expr],
+        env: &mut Env,
+    ) -> Result<CVal, String> {
+        let layout = self
+            .enums
+            .get(enum_name)
+            .cloned()
+            .ok_or_else(|| format!("অজানা enum '{}'", enum_name))?;
         if args.len() != variant.payload.len() {
-            return Err(format!("'{}' ভ্যারিয়েন্টে {}টি আর্গুমেন্ট দরকার", variant.name, variant.payload.len()));
+            return Err(format!(
+                "'{}' ভ্যারিয়েন্টে {}টি আর্গুমেন্ট দরকার",
+                variant.name,
+                variant.payload.len()
+            ));
         }
         let field_count = b.ins().iconst(types::I64, (layout.max_payload + 1) as i64);
         let newf = self.module.declare_func_in_func(self.struct_new, b.func);
@@ -1181,19 +1522,32 @@ impl Gen {
             self.ensure_type_layouts(expected_ty)?;
             let value = self.lower_expr_for_binding(b, arg, env)?;
             if cval_ty(&value) != *expected_ty {
-                return Err(format!("'{}' ভ্যারিয়েন্টের {} নম্বর আর্গুমেন্টের টাইপ মেলে না", variant.name, index + 1));
+                return Err(format!(
+                    "'{}' ভ্যারিয়েন্টের {} নম্বর আর্গুমেন্টের টাইপ মেলে না",
+                    variant.name,
+                    index + 1
+                ));
             }
             self.store_cval(b, &value, ptr, (16 + index * 8) as i32);
         }
         Ok(CVal::Enum(ptr, enum_name.to_string()))
     }
 
-    fn apply_field(&mut self, b: &mut FunctionBuilder, bv: CVal, fld: &Ident) -> Result<CVal, String> {
+    fn apply_field(
+        &mut self,
+        b: &mut FunctionBuilder,
+        bv: CVal,
+        fld: &Ident,
+    ) -> Result<CVal, String> {
         let (ptr, name) = match bv {
             CVal::Struct(p, n) => (p, n),
             _ => return Err("M2 codegen: '.' শুধু struct-এ ব্যবহার করা যায়".into()),
         };
-        let layout = self.structs.get(&name).cloned().ok_or_else(|| format!("অজানা struct '{}'", name))?;
+        let layout = self
+            .structs
+            .get(&name)
+            .cloned()
+            .ok_or_else(|| format!("অজানা struct '{}'", name))?;
         let idx = layout
             .fields
             .iter()
@@ -1210,7 +1564,13 @@ impl Gen {
     /// `Expr` once, up front; each subsequent `[...]`/`.field` folds the
     /// previous step's `CVal` forward instead of re-lowering an intermediate
     /// `Expr`.
-    fn apply_index(&mut self, b: &mut FunctionBuilder, bv: CVal, ix: &Expr, env: &mut Env) -> Result<CVal, String> {
+    fn apply_index(
+        &mut self,
+        b: &mut FunctionBuilder,
+        bv: CVal,
+        ix: &Expr,
+        env: &mut Env,
+    ) -> Result<CVal, String> {
         match bv {
             CVal::Arr(ptr, elem_ty) => {
                 let idx_val = self.lower_expr_num(b, ix, env)?;
@@ -1264,7 +1624,13 @@ impl Gen {
     }
 
     /// Applies one `.N` tuple index suffix to an already-lowered base value.
-    fn apply_tuple_index(&mut self, b: &mut FunctionBuilder, bv: CVal, idx: u32, _env: &mut Env) -> Result<CVal, String> {
+    fn apply_tuple_index(
+        &mut self,
+        b: &mut FunctionBuilder,
+        bv: CVal,
+        idx: u32,
+        _env: &mut Env,
+    ) -> Result<CVal, String> {
         match bv {
             CVal::Tuple(ptr, items) => {
                 let ty = items
@@ -1277,7 +1643,11 @@ impl Gen {
             CVal::Struct(ptr, name) => {
                 // For tuple structs, we can use the same logic as field access
                 // by index. We need to know if this is a tuple type.
-                let layout = self.structs.get(&name).cloned().ok_or_else(|| format!("অজানা struct '{}'", name))?;
+                let layout = self
+                    .structs
+                    .get(&name)
+                    .cloned()
+                    .ok_or_else(|| format!("অজানা struct '{}'", name))?;
                 if (idx as usize) < layout.fields.len() {
                     let fty = layout.fields[idx as usize].1.clone();
                     let offset = (8 + idx as usize * 8) as i32;
@@ -1310,7 +1680,9 @@ impl Gen {
                 b.ins().call(f, &[p]);
             }
             CVal::Shared(ptr, inner_ty) => {
-                let pf = self.module.declare_func_in_func(self.shared_payload_ptr, b.func);
+                let pf = self
+                    .module
+                    .declare_func_in_func(self.shared_payload_ptr, b.func);
                 let call = b.ins().call(pf, &[ptr]);
                 let payload_addr = b.inst_results(call)[0];
                 let inner = self.load_cval(b, &inner_ty, payload_addr, 0);
@@ -1321,7 +1693,11 @@ impl Gen {
                 let f = self.module.declare_func_in_func(self.print_text, b.func);
                 b.ins().call(f, &[txt]);
             }
-            v @ (CVal::Arr(..) | CVal::Tuple(..) | CVal::Struct(..) | CVal::Enum(..) | CVal::Map(..)) => {
+            v @ (CVal::Arr(..)
+            | CVal::Tuple(..)
+            | CVal::Struct(..)
+            | CVal::Enum(..)
+            | CVal::Map(..)) => {
                 let txt = self.lower_to_display_text(b, v)?;
                 let f = self.module.declare_func_in_func(self.print_text, b.func);
                 b.ins().call(f, &[txt]);
@@ -1360,7 +1736,9 @@ impl Gen {
             CVal::Ch(x) => self.call_rt(b, "kl_char_to_text", &[x]),
             CVal::Txt(p) => p,
             CVal::Shared(ptr, inner_ty) => {
-                let pf = self.module.declare_func_in_func(self.shared_payload_ptr, b.func);
+                let pf = self
+                    .module
+                    .declare_func_in_func(self.shared_payload_ptr, b.func);
                 let call = b.ins().call(pf, &[ptr]);
                 let payload_addr = b.inst_results(call)[0];
                 let inner = self.load_cval(b, &inner_ty, payload_addr, 0);
@@ -1370,7 +1748,9 @@ impl Gen {
             CVal::Struct(ptr, name) => self.lower_struct_display_text(b, ptr, &name)?,
             CVal::Enum(ptr, name) => self.lower_enum_display_text(b, ptr, &name)?,
             CVal::Arr(ptr, elem_ty) => self.lower_arr_display_text(b, ptr, &elem_ty)?,
-            CVal::Map(ptr, key_ty, val_ty) => self.lower_map_display_text(b, ptr, &key_ty, &val_ty)?,
+            CVal::Map(ptr, key_ty, val_ty) => {
+                self.lower_map_display_text(b, ptr, &key_ty, &val_ty)?
+            }
             CVal::Void => return Err("M3 codegen: ফাঁকা মান প্রিন্ট করা যায় না".into()),
         })
     }
@@ -1379,8 +1759,17 @@ impl Gen {
         Ok(cval_value(&self.make_str(b, s.as_bytes())?))
     }
 
-    fn lower_struct_display_text(&mut self, b: &mut FunctionBuilder, ptr: Value, name: &str) -> Result<Value, String> {
-        let layout = self.structs.get(name).cloned().ok_or_else(|| format!("অজানা struct '{}'", name))?;
+    fn lower_struct_display_text(
+        &mut self,
+        b: &mut FunctionBuilder,
+        ptr: Value,
+        name: &str,
+    ) -> Result<Value, String> {
+        let layout = self
+            .structs
+            .get(name)
+            .cloned()
+            .ok_or_else(|| format!("অজানা struct '{}'", name))?;
         let mut acc = self.lit_str(b, "{")?;
         for (i, (fname, fty)) in layout.fields.iter().enumerate() {
             if i > 0 {
@@ -1398,10 +1787,20 @@ impl Gen {
         Ok(self.call_rt(b, "kl_str_concat", &[acc, close]))
     }
 
-    fn lower_enum_display_text(&mut self, b: &mut FunctionBuilder, ptr: Value, name: &str) -> Result<Value, String> {
-        let layout = self.enums.get(name).cloned().ok_or_else(|| format!("অজানা enum '{}'", name))?;
+    fn lower_enum_display_text(
+        &mut self,
+        b: &mut FunctionBuilder,
+        ptr: Value,
+        name: &str,
+    ) -> Result<Value, String> {
+        let layout = self
+            .enums
+            .get(name)
+            .cloned()
+            .ok_or_else(|| format!("অজানা enum '{}'", name))?;
         let tag = b.ins().load(types::I64, MemFlagsData::trusted(), ptr, 8);
-        let result_slot = b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 8, 0));
+        let result_slot =
+            b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 8, 0));
         let merge = b.create_block();
 
         for variant in &layout.variants {
@@ -1430,7 +1829,8 @@ impl Gen {
                 display = self.call_rt(b, "kl_str_concat", &[display, close]);
             }
             let result_addr = b.ins().stack_addr(self.ptr_ty, result_slot, 0);
-            b.ins().store(MemFlagsData::trusted(), display, result_addr, 0);
+            b.ins()
+                .store(MemFlagsData::trusted(), display, result_addr, 0);
             b.ins().jump(merge, &[]);
 
             b.switch_to_block(next);
@@ -1440,19 +1840,29 @@ impl Gen {
         self.call_rt_void(b, "kl_match_fail", &[]);
         let invalid = b.ins().iconst(self.ptr_ty, 0);
         let result_addr = b.ins().stack_addr(self.ptr_ty, result_slot, 0);
-        b.ins().store(MemFlagsData::trusted(), invalid, result_addr, 0);
+        b.ins()
+            .store(MemFlagsData::trusted(), invalid, result_addr, 0);
         b.ins().jump(merge, &[]);
 
         b.switch_to_block(merge);
         b.seal_block(merge);
         let result_addr = b.ins().stack_addr(self.ptr_ty, result_slot, 0);
-        Ok(b.ins().load(self.ptr_ty, MemFlagsData::trusted(), result_addr, 0))
+        Ok(b.ins()
+            .load(self.ptr_ty, MemFlagsData::trusted(), result_addr, 0))
     }
 
-    fn lower_tuple_display_text(&mut self, b: &mut FunctionBuilder, ptr: Value, items: &[Ty]) -> Result<Value, String> {
+    fn lower_tuple_display_text(
+        &mut self,
+        b: &mut FunctionBuilder,
+        ptr: Value,
+        items: &[Ty],
+    ) -> Result<Value, String> {
         let mut acc = self.lit_str(b, "(")?;
         for (idx, ty) in items.iter().enumerate() {
-            if idx > 0 { let sep = self.lit_str(b, ", ")?; acc = self.call_rt(b, "kl_str_concat", &[acc, sep]); }
+            if idx > 0 {
+                let sep = self.lit_str(b, ", ")?;
+                acc = self.call_rt(b, "kl_str_concat", &[acc, sep]);
+            }
             let val = self.load_cval(b, ty, ptr, (8 + idx * 8) as i32);
             let display = self.lower_to_display_text(b, val)?;
             acc = self.call_rt(b, "kl_str_concat", &[acc, display]);
@@ -1533,7 +1943,12 @@ impl Gen {
         Ok(self.call_rt(b, "kl_str_concat", &[final_acc, close_v]))
     }
 
-    fn lower_arr_display_text(&mut self, b: &mut FunctionBuilder, arr_ptr: Value, elem_ty: &Ty) -> Result<Value, String> {
+    fn lower_arr_display_text(
+        &mut self,
+        b: &mut FunctionBuilder,
+        arr_ptr: Value,
+        elem_ty: &Ty,
+    ) -> Result<Value, String> {
         let lenf = self.module.declare_func_in_func(self.arr_len, b.func);
         let lencall = b.ins().call(lenf, &[arr_ptr]);
         let len_val = b.inst_results(lencall)[0];
@@ -1547,7 +1962,13 @@ impl Gen {
         })
     }
 
-    fn lower_map_display_text(&mut self, b: &mut FunctionBuilder, map_ptr: Value, key_ty: &Ty, val_ty: &Ty) -> Result<Value, String> {
+    fn lower_map_display_text(
+        &mut self,
+        b: &mut FunctionBuilder,
+        map_ptr: Value,
+        key_ty: &Ty,
+        val_ty: &Ty,
+    ) -> Result<Value, String> {
         let len_val = self.call_rt(b, "kl_map_len", &[map_ptr]);
         let key_ty = key_ty.clone();
         let val_ty = val_ty.clone();
@@ -1571,7 +1992,12 @@ impl Gen {
         })
     }
 
-    fn lower_print(&mut self, b: &mut FunctionBuilder, args: &[Expr], env: &mut Env) -> Result<CVal, String> {
+    fn lower_print(
+        &mut self,
+        b: &mut FunctionBuilder,
+        args: &[Expr],
+        env: &mut Env,
+    ) -> Result<CVal, String> {
         if args.len() != 1 {
             return Err("M2 codegen: লেখো() ঠিক একটি আর্গুমেন্ট নেয়".into());
         }
@@ -1579,8 +2005,18 @@ impl Gen {
         self.lower_print_cval(b, v)
     }
 
-    fn lower_call(&mut self, b: &mut FunctionBuilder, name: &str, args: &[Expr], env: &mut Env) -> Result<CVal, String> {
-        let info = self.funcs.get(name).cloned().ok_or_else(|| format!("অজানা ফাংশন '{}'", name))?;
+    fn lower_call(
+        &mut self,
+        b: &mut FunctionBuilder,
+        name: &str,
+        args: &[Expr],
+        env: &mut Env,
+    ) -> Result<CVal, String> {
+        let info = self
+            .funcs
+            .get(name)
+            .cloned()
+            .ok_or_else(|| format!("অজানা ফাংশন '{}'", name))?;
         let mut cargs: Vec<Value> = Vec::new();
         for a in args {
             let v = self.lower_expr_for_binding(b, a, env)?;
@@ -1595,19 +2031,29 @@ impl Gen {
         })
     }
 
-    fn lower_match(&mut self, b: &mut FunctionBuilder, m: &MatchExpr, env: &mut Env) -> Result<CVal, String> {
+    fn lower_match(
+        &mut self,
+        b: &mut FunctionBuilder,
+        m: &MatchExpr,
+        env: &mut Env,
+    ) -> Result<CVal, String> {
         let scrutinee = self.lower_expr_for_binding(b, &m.scrutinee, env)?;
         let (ptr, enum_name) = match scrutinee {
             CVal::Enum(ptr, name) => (ptr, name),
             _ => return Err("'মিলাও'-এর স্ক্রুটিনি একটি enum মান হতে হবে".into()),
         };
-        let layout = self.enums.get(&enum_name).cloned().ok_or_else(|| format!("অজানা enum '{}'", enum_name))?;
+        let layout = self
+            .enums
+            .get(&enum_name)
+            .cloned()
+            .ok_or_else(|| format!("অজানা enum '{}'", enum_name))?;
         if m.arms.is_empty() {
             return Err("'মিলাও'-এ অন্তত একটি শাখা থাকতে হবে".into());
         }
 
         let tag = b.ins().load(types::I64, MemFlagsData::trusted(), ptr, 8);
-        let result_slot = b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 8, 0));
+        let result_slot =
+            b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 8, 0));
         let merge = b.create_block();
         let mut result_ty: Option<Ty> = None;
         let mut has_wildcard = false;
@@ -1620,7 +2066,9 @@ impl Gen {
                         .iter()
                         .find(|variant| variant.name == name.name)
                         .cloned()
-                        .ok_or_else(|| format!("'{}' enum-এ '{}' ভ্যারিয়েন্ট নেই", enum_name, name.name))?;
+                        .ok_or_else(|| {
+                            format!("'{}' enum-এ '{}' ভ্যারিয়েন্ট নেই", enum_name, name.name)
+                        })?;
                     (Some(variant), binds.as_slice(), false)
                 }
                 Pattern::Qualified { variant, binds, .. } => {
@@ -1629,7 +2077,9 @@ impl Gen {
                         .iter()
                         .find(|item| item.name == variant.name)
                         .cloned()
-                        .ok_or_else(|| format!("'{}' enum-এ '{}' ভ্যারিয়েন্ট নেই", enum_name, variant.name))?;
+                        .ok_or_else(|| {
+                            format!("'{}' enum-এ '{}' ভ্যারিয়েন্ট নেই", enum_name, variant.name)
+                        })?;
                     (Some(variant), binds.as_slice(), false)
                 }
                 Pattern::Wildcard(_) => {
@@ -1643,7 +2093,11 @@ impl Gen {
 
             if let Some(variant) = &variant {
                 if binds.len() != variant.payload.len() {
-                    return Err(format!("'{}' প্যাটার্নে {}টি বাইন্ডিং দরকার", variant.name, variant.payload.len()));
+                    return Err(format!(
+                        "'{}' প্যাটার্নে {}টি বাইন্ডিং দরকার",
+                        variant.name,
+                        variant.payload.len()
+                    ));
                 }
             }
 
@@ -1667,14 +2121,23 @@ impl Gen {
                         }
                         let var = b.declare_var(self.clif_ty_of(ty));
                         b.def_var(var, cval_value(&value));
-                        env.insert(bind.name.clone(), Sym { ty: ty.clone(), var });
+                        env.insert(
+                            bind.name.clone(),
+                            Sym {
+                                ty: ty.clone(),
+                                var,
+                            },
+                        );
                     }
                 }
                 let result = self.lower_expr_for_binding(b, &arm.body, env)?;
                 let ty = cval_ty(&result);
                 if let Some(previous) = &result_ty {
                     if previous != &ty {
-                        return Err(format!("'মিলাও'-এর শাখাগুলোর ফলের টাইপ এক নয়: '{}' এবং '{}'", previous, ty));
+                        return Err(format!(
+                            "'মিলাও'-এর শাখাগুলোর ফলের টাইপ এক নয়: '{}' এবং '{}'",
+                            previous, ty
+                        ));
                     }
                 } else {
                     result_ty = Some(ty.clone());
@@ -1700,7 +2163,10 @@ impl Gen {
             let ty = cval_ty(&result);
             if let Some(previous) = &result_ty {
                 if previous != &ty {
-                    return Err(format!("'মিলাও'-এর শাখাগুলোর ফলের টাইপ এক নয়: '{}' এবং '{}'", previous, ty));
+                    return Err(format!(
+                        "'মিলাও'-এর শাখাগুলোর ফলের টাইপ এক নয়: '{}' এবং '{}'",
+                        previous, ty
+                    ));
                 }
             } else {
                 result_ty = Some(ty.clone());
@@ -1721,7 +2187,8 @@ impl Gen {
             self.call_rt_void(b, "kl_match_fail", &[]);
             let invalid = b.ins().iconst(types::I64, 0);
             let result_addr = b.ins().stack_addr(self.ptr_ty, result_slot, 0);
-            b.ins().store(MemFlagsData::trusted(), invalid, result_addr, 0);
+            b.ins()
+                .store(MemFlagsData::trusted(), invalid, result_addr, 0);
             b.ins().jump(merge, &[]);
         }
 
@@ -1732,18 +2199,33 @@ impl Gen {
             Ok(CVal::Void)
         } else {
             let result_addr = b.ins().stack_addr(self.ptr_ty, result_slot, 0);
-            let value = b.ins().load(self.clif_ty_of(&ty), MemFlagsData::trusted(), result_addr, 0);
+            let value = b.ins().load(
+                self.clif_ty_of(&ty),
+                MemFlagsData::trusted(),
+                result_addr,
+                0,
+            );
             Ok(self.wrap_cval(&ty, value))
         }
     }
 
-    fn lower_match_stmt(&mut self, b: &mut FunctionBuilder, m: &MatchStmt, env: &mut Env, loops: &mut Vec<LoopCtx>) -> Result<bool, String> {
+    fn lower_match_stmt(
+        &mut self,
+        b: &mut FunctionBuilder,
+        m: &MatchStmt,
+        env: &mut Env,
+        loops: &mut Vec<LoopCtx>,
+    ) -> Result<bool, String> {
         let scrutinee = self.lower_expr_for_binding(b, &m.scrutinee, env)?;
         let (ptr, enum_name) = match scrutinee {
             CVal::Enum(ptr, name) => (ptr, name),
             _ => return Err("'মিলাও'-এর স্ক্রুটিনি একটি enum মান হতে হবে".into()),
         };
-        let layout = self.enums.get(&enum_name).cloned().ok_or_else(|| format!("অজানা enum '{}'", enum_name))?;
+        let layout = self
+            .enums
+            .get(&enum_name)
+            .cloned()
+            .ok_or_else(|| format!("অজানা enum '{}'", enum_name))?;
         if m.arms.is_empty() {
             return Err("'মিলাও'-এ অন্তত একটি শাখা থাকতে হবে".into());
         }
@@ -1756,13 +2238,25 @@ impl Gen {
         for arm in &m.arms {
             let (variant, binds, wildcard) = match &arm.pattern {
                 Pattern::Variant { name, binds, .. } => {
-                    let variant = layout.variants.iter().find(|item| item.name == name.name)
-                        .cloned().ok_or_else(|| format!("'{}' enum-এ '{}' ভ্যারিয়েন্ট নেই", enum_name, name.name))?;
+                    let variant = layout
+                        .variants
+                        .iter()
+                        .find(|item| item.name == name.name)
+                        .cloned()
+                        .ok_or_else(|| {
+                            format!("'{}' enum-এ '{}' ভ্যারিয়েন্ট নেই", enum_name, name.name)
+                        })?;
                     (Some(variant), binds.as_slice(), false)
                 }
                 Pattern::Qualified { variant, binds, .. } => {
-                    let found = layout.variants.iter().find(|item| item.name == variant.name)
-                        .cloned().ok_or_else(|| format!("'{}' enum-এ '{}' ভ্যারিয়েন্ট নেই", enum_name, variant.name))?;
+                    let found = layout
+                        .variants
+                        .iter()
+                        .find(|item| item.name == variant.name)
+                        .cloned()
+                        .ok_or_else(|| {
+                            format!("'{}' enum-এ '{}' ভ্যারিয়েন্ট নেই", enum_name, variant.name)
+                        })?;
                     (Some(found), binds.as_slice(), false)
                 }
                 Pattern::Wildcard(_) => {
@@ -1775,7 +2269,11 @@ impl Gen {
             };
             if let Some(variant) = &variant {
                 if binds.len() != variant.payload.len() {
-                    return Err(format!("'{}' প্যাটার্নে {}টি বাইন্ডিং দরকার", variant.name, variant.payload.len()));
+                    return Err(format!(
+                        "'{}' প্যাটার্নে {}টি বাইন্ডিং দরকার",
+                        variant.name,
+                        variant.payload.len()
+                    ));
                 }
             }
 
@@ -1790,14 +2288,24 @@ impl Gen {
                 b.switch_to_block(arm_block);
                 b.seal_block(arm_block);
                 env.push();
-                for (index, (bind, ty)) in binds.iter().zip(&variant.as_ref().unwrap().payload).enumerate() {
+                for (index, (bind, ty)) in binds
+                    .iter()
+                    .zip(&variant.as_ref().unwrap().payload)
+                    .enumerate()
+                {
                     let value = self.load_cval(b, ty, ptr, (16 + index * 8) as i32);
                     if is_owning(ty) {
                         self.emit_incref(b, cval_value(&value));
                     }
                     let var = b.declare_var(self.clif_ty_of(ty));
                     b.def_var(var, cval_value(&value));
-                    env.insert(bind.name.clone(), Sym { ty: ty.clone(), var });
+                    env.insert(
+                        bind.name.clone(),
+                        Sym {
+                            ty: ty.clone(),
+                            var,
+                        },
+                    );
                 }
                 self.emit_decref(b, &Ty::Enum(enum_name.clone()), ptr)?;
                 let terminated = self.lower_stmts(b, &arm.body.stmts, env, loops)?;
@@ -1837,12 +2345,18 @@ impl Gen {
         if reaches_merge {
             Ok(false)
         } else {
-            b.ins().trap(cranelift_codegen::ir::TrapCode::unwrap_user(1));
+            b.ins()
+                .trap(cranelift_codegen::ir::TrapCode::unwrap_user(1));
             Ok(true)
         }
     }
 
-    fn lower_expr(&mut self, b: &mut FunctionBuilder, e: &Expr, env: &mut Env) -> Result<CVal, String> {
+    fn lower_expr(
+        &mut self,
+        b: &mut FunctionBuilder,
+        e: &Expr,
+        env: &mut Env,
+    ) -> Result<CVal, String> {
         match &e.kind {
             ExprKind::Lit(l) => self.lower_lit(b, l, env),
             ExprKind::Ident(id) => {
@@ -1901,9 +2415,13 @@ impl Gen {
                                 let n = self.lower_expr_num(b, &args[0], env)?;
                                 return Ok(CVal::Ch(self.call_rt(b, "kl_char_from_num", &[n])));
                             }
-                            "সংখ্যায়" => return self.lower_parse(b, args, env, false),
+                            "সংখ্যায়" => {
+                                return self.lower_parse(b, args, env, false)
+                            }
                             "দশমিকে" => return self.lower_parse(b, args, env, true),
-                            "শেয়ার_করো" => return self.lower_share(b, args, env),
+                            "শেয়ার_করো" => {
+                                return self.lower_share(b, args, env)
+                            }
                             "মান" => return self.lower_shared_get(b, args, env),
                             "বসাও" => return self.lower_shared_set(b, args, env),
                             // Reads a line from stdin — a builtin, not a
@@ -1915,8 +2433,12 @@ impl Gen {
                                 return Ok(CVal::Txt(self.call_rt(b, "kl_io_read_line", &[])));
                             }
                             "আছে_কি" => return self.lower_map_contains(b, args, env),
-                            "চাবি_গুলো" => return self.lower_map_keys(b, args, env),
-                            "চাবি_মুছো" => return self.lower_map_delete_key(b, args, env),
+                            "চাবি_গুলো" => {
+                                return self.lower_map_keys(b, args, env)
+                            }
+                            "চাবি_মুছো" => {
+                                return self.lower_map_delete_key(b, args, env)
+                            }
                             _ => {}
                         }
                         if self.structs.contains_key(&id.name) {
@@ -1939,7 +2461,9 @@ impl Gen {
                     }
                 }
                 let call_prefix_len = match &base.kind {
-                    ExprKind::Ident(_) if matches!(suffixes.first(), Some(Suffix::Call(..))) => Some(1),
+                    ExprKind::Ident(_) if matches!(suffixes.first(), Some(Suffix::Call(..))) => {
+                        Some(1)
+                    }
                     ExprKind::Ident(_)
                         if suffixes.len() >= 2
                             && matches!(suffixes.first(), Some(Suffix::Field(_)))
@@ -1947,14 +2471,21 @@ impl Gen {
                     {
                         Some(2)
                     }
-                    ExprKind::Qualified { .. } if matches!(suffixes.first(), Some(Suffix::Call(..))) => Some(1),
+                    ExprKind::Qualified { .. }
+                        if matches!(suffixes.first(), Some(Suffix::Call(..))) =>
+                    {
+                        Some(1)
+                    }
                     _ => None,
                 };
                 if let Some(prefix_len) = call_prefix_len {
                     let rest = &suffixes[prefix_len..];
                     if !rest.is_empty() && rest.iter().all(is_access_suffix) {
                         let call = Expr {
-                            kind: ExprKind::Postfix(Box::new((**base).clone()), suffixes[..prefix_len].to_vec()),
+                            kind: ExprKind::Postfix(
+                                Box::new((**base).clone()),
+                                suffixes[..prefix_len].to_vec(),
+                            ),
                             pos: e.pos,
                         };
                         let mut cur = self.lower_expr(b, &call, env)?;
@@ -1962,8 +2493,12 @@ impl Gen {
                             cur = match suffix {
                                 Suffix::Index(ix, _) => self.apply_index(b, cur, ix, env)?,
                                 Suffix::Field(fld) => self.apply_field(b, cur, fld)?,
-                                Suffix::TupleIndex(idx, _) => self.apply_tuple_index(b, cur, *idx, env)?,
-                                Suffix::Call(..) => unreachable!("filtered out by is_access_suffix"),
+                                Suffix::TupleIndex(idx, _) => {
+                                    self.apply_tuple_index(b, cur, *idx, env)?
+                                }
+                                Suffix::Call(..) => {
+                                    unreachable!("filtered out by is_access_suffix")
+                                }
                             };
                         }
                         return Ok(cur);
@@ -1980,8 +2515,12 @@ impl Gen {
                         cur = match sfx {
                             Suffix::Index(ix, _) => self.apply_index(b, cur, ix, env)?,
                             Suffix::Field(fld) => self.apply_field(b, cur, fld)?,
-                            Suffix::TupleIndex(idx, _) => self.apply_tuple_index(b, cur, *idx, env)?,
-                            Suffix::Call(..) => unreachable!("filtered out by the all() check above"),
+                            Suffix::TupleIndex(idx, _) => {
+                                self.apply_tuple_index(b, cur, *idx, env)?
+                            }
+                            Suffix::Call(..) => {
+                                unreachable!("filtered out by the all() check above")
+                            }
                         };
                     }
                     return Ok(cur);
@@ -1993,7 +2532,9 @@ impl Gen {
                 // stdlib functions (match table on (module, item)).
                 if let ExprKind::Ident(id) = &base.kind {
                     if suffixes.len() == 2 {
-                        if let [Suffix::Field(func_name), Suffix::Call(args, _)] = suffixes.as_slice() {
+                        if let [Suffix::Field(func_name), Suffix::Call(args, _)] =
+                            suffixes.as_slice()
+                        {
                             return self.lower_stdlib_call(b, &id.name, &func_name.name, args, env);
                         }
                     }
@@ -2025,23 +2566,49 @@ impl Gen {
                         }
                         // Win32 ভার্চুয়াল-কী কোড — `kolom_runtime::ui`-এর
                         // `wndproc`-এর সাথে মিলিয়ে রাখা।
-                        ("গ্রাফিক্স", "উপরের_তীর") => return Ok(CVal::Num(b.ins().iconst(types::I64, 0x26))),
-                        ("গ্রাফিক্স", "নিচের_তীর") => return Ok(CVal::Num(b.ins().iconst(types::I64, 0x28))),
-                        ("গ্রাফিক্স", "বামের_তীর") => return Ok(CVal::Num(b.ins().iconst(types::I64, 0x25))),
-                        ("গ্রাফিক্স", "ডানের_তীর") => return Ok(CVal::Num(b.ins().iconst(types::I64, 0x27))),
-                        ("গ্রাফিক্স", "স্পেস") => return Ok(CVal::Num(b.ins().iconst(types::I64, 0x20))),
-                        ("গ্রাফিক্স", "এন্টার") => return Ok(CVal::Num(b.ins().iconst(types::I64, 0x0D))),
-                        ("গ্রাফিক্স", "এস্কেপ") => return Ok(CVal::Num(b.ins().iconst(types::I64, 0x1B))),
-                        ("গ্রাফিক্স", "শিফট") => return Ok(CVal::Num(b.ins().iconst(types::I64, 0x10))),
-                        ("গ্রাফিক্স", "কন্ট্রোল") => return Ok(CVal::Num(b.ins().iconst(types::I64, 0x11))),
-                        ("গ্রাফিক্স", "ট্যাব") => return Ok(CVal::Num(b.ins().iconst(types::I64, 0x09))),
-                        ("গ্রাফিক্স", "ব্যাকস্পেস") => return Ok(CVal::Num(b.ins().iconst(types::I64, 0x08))),
+                        ("গ্রাফিক্স", "উপরের_তীর") => {
+                            return Ok(CVal::Num(b.ins().iconst(types::I64, 0x26)))
+                        }
+                        ("গ্রাফিক্স", "নিচের_তীর") => {
+                            return Ok(CVal::Num(b.ins().iconst(types::I64, 0x28)))
+                        }
+                        ("গ্রাফিক্স", "বামের_তীর") => {
+                            return Ok(CVal::Num(b.ins().iconst(types::I64, 0x25)))
+                        }
+                        ("গ্রাফিক্স", "ডানের_তীর") => {
+                            return Ok(CVal::Num(b.ins().iconst(types::I64, 0x27)))
+                        }
+                        ("গ্রাফিক্স", "স্পেস") => {
+                            return Ok(CVal::Num(b.ins().iconst(types::I64, 0x20)))
+                        }
+                        ("গ্রাফিক্স", "এন্টার") => {
+                            return Ok(CVal::Num(b.ins().iconst(types::I64, 0x0D)))
+                        }
+                        ("গ্রাফিক্স", "এস্কেপ") => {
+                            return Ok(CVal::Num(b.ins().iconst(types::I64, 0x1B)))
+                        }
+                        ("গ্রাফিক্স", "শিফট") => {
+                            return Ok(CVal::Num(b.ins().iconst(types::I64, 0x10)))
+                        }
+                        ("গ্রাফিক্স", "কন্ট্রোল") => {
+                            return Ok(CVal::Num(b.ins().iconst(types::I64, 0x11)))
+                        }
+                        ("গ্রাফিক্স", "ট্যাব") => {
+                            return Ok(CVal::Num(b.ins().iconst(types::I64, 0x09)))
+                        }
+                        ("গ্রাফিক্স", "ব্যাকস্পেস") => {
+                            return Ok(CVal::Num(b.ins().iconst(types::I64, 0x08)))
+                        }
                         _ => {}
                     }
                 }
                 if let Some(sym) = env.lookup(&module.name) {
                     if let Ty::Struct(sname) = &sym.ty {
-                        let layout = self.structs.get(sname).cloned().ok_or_else(|| format!("অজানা struct '{}'", sname))?;
+                        let layout = self
+                            .structs
+                            .get(sname)
+                            .cloned()
+                            .ok_or_else(|| format!("অজানা struct '{}'", sname))?;
                         let idx = layout
                             .fields
                             .iter()
@@ -2055,14 +2622,21 @@ impl Gen {
                 }
                 Err("M2 codegen: module-qualified কল (স্ট্যান্ডার্ড লাইব্রেরি) এখনো সমর্থিত নয়".into())
             }
-            ExprKind::FieldAssign(base_id, fld, rhs) => self.lower_field_assign(b, base_id, fld, rhs, env),
+            ExprKind::FieldAssign(base_id, fld, rhs) => {
+                self.lower_field_assign(b, base_id, fld, rhs, env)
+            }
             ExprKind::Match(m) => self.lower_match(b, m, env),
             ExprKind::Tuple(items) => self.lower_tuple_lit(b, items, env),
             ExprKind::Nested(block) => self.lower_nested_block(b, block, env),
         }
     }
 
-    fn lower_nested_block(&mut self, b: &mut FunctionBuilder, block: &Block, env: &mut Env) -> Result<CVal, String> {
+    fn lower_nested_block(
+        &mut self,
+        b: &mut FunctionBuilder,
+        block: &Block,
+        env: &mut Env,
+    ) -> Result<CVal, String> {
         env.push();
         let mut loops = Vec::new();
         let mut value = CVal::Void;
@@ -2102,11 +2676,19 @@ impl Gen {
         Ok(value)
     }
 
-    fn lower_assign(&mut self, b: &mut FunctionBuilder, lv: &LValue, rhs: &Expr, env: &mut Env) -> Result<CVal, String> {
+    fn lower_assign(
+        &mut self,
+        b: &mut FunctionBuilder,
+        lv: &LValue,
+        rhs: &Expr,
+        env: &mut Env,
+    ) -> Result<CVal, String> {
         match &lv.base.kind {
             ExprKind::Ident(id) => {
                 let rv = self.lower_expr_for_binding(b, rhs, env)?;
-                let sym = env.lookup(&id.name).ok_or_else(|| format!("অজানা ভ্যারিয়েবল '{}'", id.name))?;
+                let sym = env
+                    .lookup(&id.name)
+                    .ok_or_else(|| format!("অজানা ভ্যারিয়েবল '{}'", id.name))?;
                 if is_owning(&sym.ty) {
                     let old = b.use_var(sym.var);
                     self.emit_decref(b, &sym.ty, old)?;
@@ -2114,19 +2696,36 @@ impl Gen {
                 b.def_var(sym.var, cval_value(&rv));
                 Ok(rv)
             }
-            ExprKind::Qualified { module, name } => self.lower_field_assign(b, module, name, rhs, env),
-            ExprKind::Postfix(base, suffixes) => self.lower_postfix_assign(b, base, suffixes, rhs, env),
+            ExprKind::Qualified { module, name } => {
+                self.lower_field_assign(b, module, name, rhs, env)
+            }
+            ExprKind::Postfix(base, suffixes) => {
+                self.lower_postfix_assign(b, base, suffixes, rhs, env)
+            }
             _ => Err("M3 codegen: এই assignment target নেটিভ কম্পাইলে সমর্থিত নয়".into()),
         }
     }
 
-    fn lower_field_assign(&mut self, b: &mut FunctionBuilder, base_id: &Ident, fld: &Ident, rhs: &Expr, env: &mut Env) -> Result<CVal, String> {
-        let sym = env.lookup(&base_id.name).ok_or_else(|| format!("অজানা ভ্যারিয়েবল '{}'", base_id.name))?;
+    fn lower_field_assign(
+        &mut self,
+        b: &mut FunctionBuilder,
+        base_id: &Ident,
+        fld: &Ident,
+        rhs: &Expr,
+        env: &mut Env,
+    ) -> Result<CVal, String> {
+        let sym = env
+            .lookup(&base_id.name)
+            .ok_or_else(|| format!("অজানা ভ্যারিয়েবল '{}'", base_id.name))?;
         let rv = self.lower_expr_for_binding(b, rhs, env)?;
         let ptr = b.use_var(sym.var);
         let (slot, fty) = match &sym.ty {
             Ty::Struct(name) => {
-                let layout = self.structs.get(name).cloned().ok_or_else(|| format!("অজানা struct '{}'", name))?;
+                let layout = self
+                    .structs
+                    .get(name)
+                    .cloned()
+                    .ok_or_else(|| format!("অজানা struct '{}'", name))?;
                 let idx = layout
                     .fields
                     .iter()
@@ -2177,14 +2776,21 @@ impl Gen {
             let is_last = index + 1 == suffixes.len();
             let (slot, ty) = match (suffix, cur) {
                 (Suffix::Field(field), CVal::Struct(ptr, name)) => {
-                    let layout = self.structs.get(&name).cloned().ok_or_else(|| format!("অজানা struct '{}'", name))?;
+                    let layout = self
+                        .structs
+                        .get(&name)
+                        .cloned()
+                        .ok_or_else(|| format!("অজানা struct '{}'", name))?;
                     let field_index = layout
                         .fields
                         .iter()
                         .position(|(field_name, _)| field_name == &field.name)
                         .ok_or_else(|| format!("'{}'-এ '{}' ফিল্ড নেই", name, field.name))?;
                     let offset = b.ins().iconst(self.ptr_ty, (8 + field_index * 8) as i64);
-                    (b.ins().iadd(ptr, offset), layout.fields[field_index].1.clone())
+                    (
+                        b.ins().iadd(ptr, offset),
+                        layout.fields[field_index].1.clone(),
+                    )
                 }
                 (Suffix::Index(ix, _), CVal::Arr(ptr, elem_ty)) => {
                     let ix = self.lower_expr_num(b, ix, env)?;
@@ -2205,21 +2811,41 @@ impl Gen {
                     (slot, *val_ty)
                 }
                 (Suffix::TupleIndex(tuple_index, _), CVal::Tuple(ptr, items)) => {
-                    let ty = items.get(*tuple_index as usize)
-                        .ok_or_else(|| format!("টাপল ইন্ডেক্স {} বাইরে", tuple_index))?.clone();
-                    let offset = b.ins().iconst(self.ptr_ty, (8 + *tuple_index as usize * 8) as i64);
+                    let ty = items
+                        .get(*tuple_index as usize)
+                        .ok_or_else(|| format!("টাপল ইন্ডেক্স {} বাইরে", tuple_index))?
+                        .clone();
+                    let offset = b
+                        .ins()
+                        .iconst(self.ptr_ty, (8 + *tuple_index as usize * 8) as i64);
                     (b.ins().iadd(ptr, offset), ty)
                 }
                 (Suffix::TupleIndex(tuple_index, _), CVal::Struct(ptr, name)) => {
-                    let layout = self.structs.get(&name).cloned().ok_or_else(|| format!("অজানা struct '{}'", name))?;
-                    let ty = layout.fields.get(*tuple_index as usize)
-                        .ok_or_else(|| format!("টাপল ইন্ডেক্স {} বাইরে", tuple_index))?.1.clone();
-                    let offset = b.ins().iconst(self.ptr_ty, (8 + *tuple_index as usize * 8) as i64);
+                    let layout = self
+                        .structs
+                        .get(&name)
+                        .cloned()
+                        .ok_or_else(|| format!("অজানা struct '{}'", name))?;
+                    let ty = layout
+                        .fields
+                        .get(*tuple_index as usize)
+                        .ok_or_else(|| format!("টাপল ইন্ডেক্স {} বাইরে", tuple_index))?
+                        .1
+                        .clone();
+                    let offset = b
+                        .ins()
+                        .iconst(self.ptr_ty, (8 + *tuple_index as usize * 8) as i64);
                     (b.ins().iadd(ptr, offset), ty)
                 }
-                (Suffix::Field(_), _) => return Err("M3 codegen: '.' assign শুধু struct-এ প্রযোজ্য".into()),
-                (Suffix::Index(..), _) => return Err("M3 codegen: '[]' assign শুধু array বা ম্যাপে প্রযোজ্য".into()),
-                (Suffix::TupleIndex(..), _) => return Err("M3 codegen: tuple index assign শুধু tuple-এ প্রযোজ্য".into()),
+                (Suffix::Field(_), _) => {
+                    return Err("M3 codegen: '.' assign শুধু struct-এ প্রযোজ্য".into())
+                }
+                (Suffix::Index(..), _) => {
+                    return Err("M3 codegen: '[]' assign শুধু array বা ম্যাপে প্রযোজ্য".into())
+                }
+                (Suffix::TupleIndex(..), _) => {
+                    return Err("M3 codegen: tuple index assign শুধু tuple-এ প্রযোজ্য".into())
+                }
                 (Suffix::Call(..), _) => unreachable!("filtered out by is_access_suffix"),
             };
 
@@ -2250,19 +2876,28 @@ impl Gen {
         if parent_slot.is_none() && root_var.is_none() {
             return Err("M3 codegen: map assignment-এর জন্য পরিবর্তনযোগ্য map variable দরকার".into());
         }
-        let out_slot = b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 8, 0));
+        let out_slot =
+            b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 8, 0));
         let out_addr = b.ins().stack_addr(self.ptr_ty, out_slot, 0);
         let value_slot = self.call_rt(b, "kl_map_set_slot", &[map_ptr, key_bits, out_addr]);
-        let updated_map = b.ins().load(self.ptr_ty, MemFlagsData::trusted(), out_addr, 0);
+        let updated_map = b
+            .ins()
+            .load(self.ptr_ty, MemFlagsData::trusted(), out_addr, 0);
         if let Some(parent_slot) = parent_slot {
-            b.ins().store(MemFlagsData::trusted(), updated_map, parent_slot, 0);
+            b.ins()
+                .store(MemFlagsData::trusted(), updated_map, parent_slot, 0);
         } else if let Some(root_var) = root_var {
             b.def_var(root_var, updated_map);
         }
         Ok(value_slot)
     }
 
-    fn lower_map_find_slot(&mut self, b: &mut FunctionBuilder, map_ptr: Value, key_bits: Value) -> Result<Value, String> {
+    fn lower_map_find_slot(
+        &mut self,
+        b: &mut FunctionBuilder,
+        map_ptr: Value,
+        key_bits: Value,
+    ) -> Result<Value, String> {
         let slot = self.call_rt(b, "kl_map_find", &[map_ptr, key_bits]);
         let zero = b.ins().iconst(self.ptr_ty, 0);
         let found = b.ins().icmp(IntCC::NotEqual, slot, zero);
@@ -2287,21 +2922,36 @@ impl Gen {
         Ok(b.block_params(merge_blk)[0])
     }
 
-    fn lower_expr_bool(&mut self, b: &mut FunctionBuilder, e: &Expr, env: &mut Env) -> Result<Value, String> {
+    fn lower_expr_bool(
+        &mut self,
+        b: &mut FunctionBuilder,
+        e: &Expr,
+        env: &mut Env,
+    ) -> Result<Value, String> {
         match self.lower_expr(b, e, env)? {
             CVal::Bool(v) => Ok(v),
             _ => Err("M2 codegen: শর্ত অবশ্যই 'বুলিয়ান' টাইপ হতে হবে".into()),
         }
     }
 
-    fn lower_expr_num(&mut self, b: &mut FunctionBuilder, e: &Expr, env: &mut Env) -> Result<Value, String> {
+    fn lower_expr_num(
+        &mut self,
+        b: &mut FunctionBuilder,
+        e: &Expr,
+        env: &mut Env,
+    ) -> Result<Value, String> {
         match self.lower_expr(b, e, env)? {
             CVal::Num(v) => Ok(v),
             _ => Err("M2 codegen: এখানে 'সংখ্যা' টাইপ প্রত্যাশিত".into()),
         }
     }
 
-    fn lower_expr_dec(&mut self, b: &mut FunctionBuilder, e: &Expr, env: &mut Env) -> Result<Value, String> {
+    fn lower_expr_dec(
+        &mut self,
+        b: &mut FunctionBuilder,
+        e: &Expr,
+        env: &mut Env,
+    ) -> Result<Value, String> {
         match self.lower_expr(b, e, env)? {
             CVal::Dec(v) => Ok(v),
             _ => Err("M3 codegen: এখানে 'দশমিক' টাইপ প্রত্যাশিত".into()),
@@ -2317,21 +2967,38 @@ impl Gen {
         b.ins().fcvt_to_sint_sat(types::I64, v)
     }
 
-    fn lower_expr_txt(&mut self, b: &mut FunctionBuilder, e: &Expr, env: &mut Env) -> Result<Value, String> {
+    fn lower_expr_txt(
+        &mut self,
+        b: &mut FunctionBuilder,
+        e: &Expr,
+        env: &mut Env,
+    ) -> Result<Value, String> {
         match self.lower_expr(b, e, env)? {
             CVal::Txt(v) => Ok(v),
             _ => Err("M3 codegen: এখানে 'লেখা' টাইপ প্রত্যাশিত".into()),
         }
     }
 
-    fn lower_expr_arr(&mut self, b: &mut FunctionBuilder, e: &Expr, env: &mut Env) -> Result<Value, String> {
+    fn lower_expr_arr(
+        &mut self,
+        b: &mut FunctionBuilder,
+        e: &Expr,
+        env: &mut Env,
+    ) -> Result<Value, String> {
         match self.lower_expr(b, e, env)? {
             CVal::Arr(v, _) => Ok(v),
             _ => Err("M3 codegen: এখানে array টাইপ প্রত্যাশিত".into()),
         }
     }
 
-    fn lower_stdlib_call(&mut self, b: &mut FunctionBuilder, module: &str, item: &str, args: &[Expr], env: &mut Env) -> Result<CVal, String> {
+    fn lower_stdlib_call(
+        &mut self,
+        b: &mut FunctionBuilder,
+        module: &str,
+        item: &str,
+        args: &[Expr],
+        env: &mut Env,
+    ) -> Result<CVal, String> {
         // Not necessarily stdlib — a package's functions were merged into
         // `self.funcs` under a mangled `"প্যাকেজ::ফাংশন"` key (see
         // `resolve_user_modules`), and every `Qualified{module,name}` call
@@ -2413,9 +3080,15 @@ impl Gen {
             ("গণিত", "সাইন") => dec1!("kl_math_sin"),
             ("গণিত", "কোসাইন") => dec1!("kl_math_cos"),
             ("গণিত", "ট্যান") => dec1!("kl_math_tan"),
-            ("গণিত", "হাইপারবোলিক_সাইন") => dec1!("kl_math_sinh"),
-            ("গণিত", "হাইপারবোলিক_কোসাইন") => dec1!("kl_math_cosh"),
-            ("গণিত", "হাইপারবোলিক_ট্যান") => dec1!("kl_math_tanh"),
+            ("গণিত", "হাইপারবোলিক_সাইন") => {
+                dec1!("kl_math_sinh")
+            }
+            ("গণিত", "হাইপারবোলিক_কোসাইন") => {
+                dec1!("kl_math_cosh")
+            }
+            ("গণিত", "হাইপারবোলিক_ট্যান") => {
+                dec1!("kl_math_tanh")
+            }
             ("গণিত", "আর্কসাইন") => dec1!("kl_math_asin"),
             ("গণিত", "আর্কোকোসাইন") => dec1!("kl_math_acos"),
             ("গণিত", "আর্কট্যান") => dec1!("kl_math_atan"),
@@ -2498,7 +3171,8 @@ impl Gen {
                 CVal::Num(x) => Ok(CVal::Num(self.call_rt(b, "kl_math_sign_i", &[x]))),
                 _ => Err("M3 codegen: 'গণিত.চিহ্ন'-এ 'সংখ্যা' বা 'দশমিক' দরকার".into()),
             },
-            ("গণিত", "সর্বনিম্ন") | ("গণিত", "সর্বোচ্চ") => {
+            ("গণিত", "সর্বনিম্ন") | ("গণিত", "সর্বোচ্চ") =>
+            {
                 let lo = item == "সর্বনিম্ন";
                 match self.lower_expr(b, &args[0], env)? {
                     CVal::Dec(a) => {
@@ -2508,7 +3182,11 @@ impl Gen {
                     }
                     CVal::Num(a) => {
                         let c = self.lower_expr_num(b, &args[1], env)?;
-                        let r = if lo { b.ins().smin(a, c) } else { b.ins().smax(a, c) };
+                        let r = if lo {
+                            b.ins().smin(a, c)
+                        } else {
+                            b.ins().smax(a, c)
+                        };
                         Ok(CVal::Num(r))
                     }
                     _ => Err("M3 codegen: 'গণিত.সর্বনিম্ন/সর্বোচ্চ'-এ 'সংখ্যা' বা 'দশমিক' দরকার".into()),
@@ -2518,21 +3196,27 @@ impl Gen {
             // as `সর্বনিম্ন`/`সর্বোচ্চ` just above — inline `smin`/`smax` for
             // সংখ্যা, `kl_math_min_f`/`kl_math_max_f` for দশমিক (no new
             // runtime function needed either way).
-            ("গণিত", "সীমাবদ্ধ") => match self.lower_expr(b, &args[0], env)? {
-                CVal::Dec(x) => {
-                    let lo = self.lower_expr_dec(b, &args[1], env)?;
-                    let hi = self.lower_expr_dec(b, &args[2], env)?;
-                    let clamped_lo = self.call_rt(b, "kl_math_max_f", &[x, lo]);
-                    Ok(CVal::Dec(self.call_rt(b, "kl_math_min_f", &[clamped_lo, hi])))
+            ("গণিত", "সীমাবদ্ধ") => {
+                match self.lower_expr(b, &args[0], env)? {
+                    CVal::Dec(x) => {
+                        let lo = self.lower_expr_dec(b, &args[1], env)?;
+                        let hi = self.lower_expr_dec(b, &args[2], env)?;
+                        let clamped_lo = self.call_rt(b, "kl_math_max_f", &[x, lo]);
+                        Ok(CVal::Dec(self.call_rt(
+                            b,
+                            "kl_math_min_f",
+                            &[clamped_lo, hi],
+                        )))
+                    }
+                    CVal::Num(x) => {
+                        let lo = self.lower_expr_num(b, &args[1], env)?;
+                        let hi = self.lower_expr_num(b, &args[2], env)?;
+                        let clamped_lo = b.ins().smax(x, lo);
+                        Ok(CVal::Num(b.ins().smin(clamped_lo, hi)))
+                    }
+                    _ => Err("M3 codegen: 'গণিত.সীমাবদ্ধ'-এ 'সংখ্যা' বা 'দশমিক' দরকার".into()),
                 }
-                CVal::Num(x) => {
-                    let lo = self.lower_expr_num(b, &args[1], env)?;
-                    let hi = self.lower_expr_num(b, &args[2], env)?;
-                    let clamped_lo = b.ins().smax(x, lo);
-                    Ok(CVal::Num(b.ins().smin(clamped_lo, hi)))
-                }
-                _ => Err("M3 codegen: 'গণিত.সীমাবদ্ধ'-এ 'সংখ্যা' বা 'দশমিক' দরকার".into()),
-            },
+            }
 
             ("লেখা", "বড়হাতের") => txt1_txt!("kl_str_upper"),
             ("লেখা", "ছোটহাতের") => txt1_txt!("kl_str_lower"),
@@ -2540,7 +3224,10 @@ impl Gen {
             ("লেখা", "স্প্লিট") => {
                 let a = self.lower_expr_txt(b, &args[0], env)?;
                 let sep = self.lower_expr_txt(b, &args[1], env)?;
-                Ok(CVal::Arr(self.call_rt(b, "kl_str_split", &[a, sep]), Box::new(Ty::Txt)))
+                Ok(CVal::Arr(
+                    self.call_rt(b, "kl_str_split", &[a, sep]),
+                    Box::new(Ty::Txt),
+                ))
             }
             ("লেখা", "জুড়াও") => {
                 let a = self.lower_expr_arr(b, &args[0], env)?;
@@ -2615,7 +3302,10 @@ impl Gen {
             ("ফাইল", "পড়ো") => txt1_txt!("kl_io_read_file"),
             ("ফাইল", "লাইন_তালিকা") => {
                 let p = self.lower_expr_txt(b, &args[0], env)?;
-                Ok(CVal::Arr(self.call_rt(b, "kl_io_read_lines", &[p]), Box::new(Ty::Txt)))
+                Ok(CVal::Arr(
+                    self.call_rt(b, "kl_io_read_lines", &[p]),
+                    Box::new(Ty::Txt),
+                ))
             }
 
             ("র‍্যান্ডম", "বীজ") => {
@@ -2623,8 +3313,12 @@ impl Gen {
                 self.call_rt_void(b, "kl_rand_seed", &[s]);
                 Ok(CVal::Void)
             }
-            ("র‍্যান্ডম", "সংখ্যা") => Ok(CVal::Num(self.call_rt(b, "kl_rand_num", &[]))),
-            ("র‍্যান্ডম", "দশমিক") => Ok(CVal::Dec(self.call_rt(b, "kl_rand_dec", &[]))),
+            ("র‍্যান্ডম", "সংখ্যা") => {
+                Ok(CVal::Num(self.call_rt(b, "kl_rand_num", &[])))
+            }
+            ("র‍্যান্ডম", "দশমিক") => {
+                Ok(CVal::Dec(self.call_rt(b, "kl_rand_dec", &[])))
+            }
             ("র‍্যান্ডম", "মধ্যে") => {
                 let lo = self.lower_expr_num(b, &args[0], env)?;
                 let hi = self.lower_expr_num(b, &args[1], env)?;
@@ -2636,28 +3330,33 @@ impl Gen {
             // `kl_rand_between` return `০`, which `kl_arr_get_ptr` then
             // answers with the same catchable out-of-range failure ordinary
             // `arr[০]` indexing on an empty array would give.
-            ("র‍্যান্ডম", "এলোমেলো_পছন্দ") => match self.lower_expr(b, &args[0], env)? {
-                CVal::Arr(ptr, elem_ty) => {
-                    let lenf = self.module.declare_func_in_func(self.arr_len, b.func);
-                    let len_call = b.ins().call(lenf, &[ptr]);
-                    let len = b.inst_results(len_call)[0];
-                    let last = b.ins().iadd_imm_s(len, -1);
-                    let zero = b.ins().iconst(types::I64, 0);
-                    let idx = self.call_rt(b, "kl_rand_between", &[zero, last]);
-                    let getf = self.module.declare_func_in_func(self.arr_get_ptr, b.func);
-                    let get_call = b.ins().call(getf, &[ptr, idx]);
-                    let addr = b.inst_results(get_call)[0];
-                    self.maybe_poll(b);
-                    Ok(self.load_cval(b, &elem_ty, addr, 0))
+            ("র‍্যান্ডম", "এলোমেলো_পছন্দ") => {
+                match self.lower_expr(b, &args[0], env)? {
+                    CVal::Arr(ptr, elem_ty) => {
+                        let lenf = self.module.declare_func_in_func(self.arr_len, b.func);
+                        let len_call = b.ins().call(lenf, &[ptr]);
+                        let len = b.inst_results(len_call)[0];
+                        let last = b.ins().iadd_imm_s(len, -1);
+                        let zero = b.ins().iconst(types::I64, 0);
+                        let idx = self.call_rt(b, "kl_rand_between", &[zero, last]);
+                        let getf = self.module.declare_func_in_func(self.arr_get_ptr, b.func);
+                        let get_call = b.ins().call(getf, &[ptr, idx]);
+                        let addr = b.inst_results(get_call)[0];
+                        self.maybe_poll(b);
+                        Ok(self.load_cval(b, &elem_ty, addr, 0))
+                    }
+                    _ => Err("M3 codegen: 'র‍্যান্ডম.এলোমেলো_পছন্দ'-এ একটি অ্যারে দরকার".into()),
                 }
-                _ => Err("M3 codegen: 'র‍্যান্ডম.এলোমেলো_পছন্দ'-এ একটি অ্যারে দরকার".into()),
-            },
-            ("র‍্যান্ডম", "এলোমেলো_মিশ্রণ") => match self.lower_expr(b, &args[0], env)? {
-                CVal::Arr(ptr, elem_ty) => {
-                    Ok(CVal::Arr(self.call_rt(b, "kl_arr_shuffle", &[ptr]), elem_ty))
+            }
+            ("র‍্যান্ডম", "এলোমেলো_মিশ্রণ") => {
+                match self.lower_expr(b, &args[0], env)? {
+                    CVal::Arr(ptr, elem_ty) => Ok(CVal::Arr(
+                        self.call_rt(b, "kl_arr_shuffle", &[ptr]),
+                        elem_ty,
+                    )),
+                    _ => Err("M3 codegen: 'র‍্যান্ডম.এলোমেলো_মিশ্রণ'-এ একটি অ্যারে দরকার".into()),
                 }
-                _ => Err("M3 codegen: 'র‍্যান্ডম.এলোমেলো_মিশ্রণ'-এ একটি অ্যারে দরকার".into()),
-            },
+            }
 
             ("ফাইলসিস্টেম", "ফাইল_আছে") => {
                 let p = self.lower_expr_txt(b, &args[0], env)?;
@@ -2684,7 +3383,10 @@ impl Gen {
             }
             ("ফাইলসিস্টেম", "তালিকা") => {
                 let p = self.lower_expr_txt(b, &args[0], env)?;
-                Ok(CVal::Arr(self.call_rt(b, "kl_fs_list", &[p]), Box::new(Ty::Txt)))
+                Ok(CVal::Arr(
+                    self.call_rt(b, "kl_fs_list", &[p]),
+                    Box::new(Ty::Txt),
+                ))
             }
             ("ফাইলসিস্টেম", "কপি") => {
                 let s = self.lower_expr_txt(b, &args[0], env)?;
@@ -2712,7 +3414,9 @@ impl Gen {
                 let p = self.lower_expr_txt(b, &args[0], env)?;
                 Ok(CVal::Num(self.call_rt(b, "kl_fs_mtime_ms", &[p])))
             }
-            ("ফাইলসিস্টেম", "বর্তমান_ডিরেক্টরি") => Ok(CVal::Txt(self.call_rt(b, "kl_fs_cwd", &[]))),
+            ("ফাইলসিস্টেম", "বর্তমান_ডিরেক্টরি") => {
+                Ok(CVal::Txt(self.call_rt(b, "kl_fs_cwd", &[])))
+            }
 
             ("পাথ", "জোড়ো") => {
                 let a = self.lower_expr_txt(b, &args[0], env)?;
@@ -2761,20 +3465,30 @@ impl Gen {
                 self.call_rt_void(b, "kl_g_line", &[a0, a1, a2, a3]);
                 Ok(CVal::Void)
             }
-            ("গ্রাফিক্স", "আয়ত") | ("গ্রাফিক্স", "ভরাট_আয়ত") => {
+            ("গ্রাফিক্স", "আয়ত") | ("গ্রাফিক্স", "ভরাট_আয়ত") =>
+            {
                 let a0 = self.lower_expr_num(b, &args[0], env)?;
                 let a1 = self.lower_expr_num(b, &args[1], env)?;
                 let a2 = self.lower_expr_num(b, &args[2], env)?;
                 let a3 = self.lower_expr_num(b, &args[3], env)?;
-                let rt = if item == "আয়ত" { "kl_g_rect" } else { "kl_g_fillrect" };
+                let rt = if item == "আয়ত" {
+                    "kl_g_rect"
+                } else {
+                    "kl_g_fillrect"
+                };
                 self.call_rt_void(b, rt, &[a0, a1, a2, a3]);
                 Ok(CVal::Void)
             }
-            ("গ্রাফিক্স", "বৃত্ত") | ("গ্রাফিক্স", "ভরাট_বৃত্ত") => {
+            ("গ্রাফিক্স", "বৃত্ত") | ("গ্রাফিক্স", "ভরাট_বৃত্ত") =>
+            {
                 let a0 = self.lower_expr_num(b, &args[0], env)?;
                 let a1 = self.lower_expr_num(b, &args[1], env)?;
                 let a2 = self.lower_expr_num(b, &args[2], env)?;
-                let rt = if item == "বৃত্ত" { "kl_g_circle" } else { "kl_g_fillcircle" };
+                let rt = if item == "বৃত্ত" {
+                    "kl_g_circle"
+                } else {
+                    "kl_g_fillcircle"
+                };
                 self.call_rt_void(b, rt, &[a0, a1, a2]);
                 Ok(CVal::Void)
             }
@@ -2791,16 +3505,22 @@ impl Gen {
                 self.call_rt_void(b, "kl_g_font", &[name, size]);
                 Ok(CVal::Void)
             }
-            ("গ্রাফিক্স", "উপবৃত্ত") | ("গ্রাফিক্স", "ভরাট_উপবৃত্ত") => {
+            ("গ্রাফিক্স", "উপবৃত্ত") | ("গ্রাফিক্স", "ভরাট_উপবৃত্ত") =>
+            {
                 let cx = self.lower_expr_num(b, &args[0], env)?;
                 let cy = self.lower_expr_num(b, &args[1], env)?;
                 let rx = self.lower_expr_num(b, &args[2], env)?;
                 let ry = self.lower_expr_num(b, &args[3], env)?;
-                let rt = if item == "উপবৃত্ত" { "kl_g_ellipse" } else { "kl_g_fillellipse" };
+                let rt = if item == "উপবৃত্ত" {
+                    "kl_g_ellipse"
+                } else {
+                    "kl_g_fillellipse"
+                };
                 self.call_rt_void(b, rt, &[cx, cy, rx, ry]);
                 Ok(CVal::Void)
             }
-            ("গ্রাফিক্স", "আর্ক") | ("গ্রাফিক্স", "সেক্টর") | ("গ্রাফিক্স", "ভরাট_সেক্টর") => {
+            ("গ্রাফিক্স", "আর্ক") | ("গ্রাফিক্স", "সেক্টর") | ("গ্রাফিক্স", "ভরাট_সেক্টর") =>
+            {
                 let cx = self.lower_expr_num(b, &args[0], env)?;
                 let cy = self.lower_expr_num(b, &args[1], env)?;
                 let r = self.lower_expr_num(b, &args[2], env)?;
@@ -2814,7 +3534,8 @@ impl Gen {
                 self.call_rt_void(b, rt, &[cx, cy, r, start, end]);
                 Ok(CVal::Void)
             }
-            ("গ্রাফিক্স", "পথ") | ("গ্রাফিক্স", "বহুভুজ") | ("গ্রাফিক্স", "ভরাট_বহুভুজ") => {
+            ("গ্রাফিক্স", "পথ") | ("গ্রাফিক্স", "বহুভুজ") | ("গ্রাফিক্স", "ভরাট_বহুভুজ") =>
+            {
                 let pts = self.lower_expr_arr(b, &args[0], env)?;
                 let rt = match item {
                     "পথ" => "kl_g_path",
@@ -2829,7 +3550,11 @@ impl Gen {
                 let ExprKind::Ident(id) = &args[1].kind else {
                     return Err("M4 codegen: গ্রাফিক্স.টিক()-এর হ্যান্ডলার একটি ফাংশনের নাম হতে হবে".into());
                 };
-                let info = self.funcs.get(&id.name).cloned().ok_or_else(|| format!("অজানা ফাংশন '{}'", id.name))?;
+                let info = self
+                    .funcs
+                    .get(&id.name)
+                    .cloned()
+                    .ok_or_else(|| format!("অজানা ফাংশন '{}'", id.name))?;
                 let fref = self.module.declare_func_in_func(info.id, b.func);
                 let addr = b.ins().func_addr(self.ptr_ty, fref);
                 self.call_rt_void(b, "kl_ui_tick", &[ms, addr]);
@@ -2843,15 +3568,23 @@ impl Gen {
                 let vk = self.lower_expr_num(b, &args[0], env)?;
                 Ok(CVal::Bool(self.call_rt(b, "kl_input_key_pressed", &[vk])))
             }
-            ("গ্রাফিক্স", "মাউস_x") => Ok(CVal::Num(self.call_rt(b, "kl_input_mouse_x", &[]))),
-            ("গ্রাফিক্স", "মাউস_y") => Ok(CVal::Num(self.call_rt(b, "kl_input_mouse_y", &[]))),
+            ("গ্রাফিক্স", "মাউস_x") => {
+                Ok(CVal::Num(self.call_rt(b, "kl_input_mouse_x", &[])))
+            }
+            ("গ্রাফিক্স", "মাউস_y") => {
+                Ok(CVal::Num(self.call_rt(b, "kl_input_mouse_y", &[])))
+            }
             ("গ্রাফিক্স", "মাউস_চাপা_আছে") => {
                 let btn = self.lower_expr_num(b, &args[0], env)?;
                 Ok(CVal::Bool(self.call_rt(b, "kl_input_mouse_down", &[btn])))
             }
             ("গ্রাফিক্স", "মাউস_ক্লিক_হলো") => {
                 let btn = self.lower_expr_num(b, &args[0], env)?;
-                Ok(CVal::Bool(self.call_rt(b, "kl_input_mouse_pressed", &[btn])))
+                Ok(CVal::Bool(self.call_rt(
+                    b,
+                    "kl_input_mouse_pressed",
+                    &[btn],
+                )))
             }
 
             // নেটওয়ার্ক — TCP client. Sockets live in a registry inside
@@ -2887,17 +3620,26 @@ impl Gen {
             ("ম্যাট্রিক্স", "ভেক্টর_যোগ") => {
                 let a = self.lower_expr_arr(b, &args[0], env)?;
                 let c = self.lower_expr_arr(b, &args[1], env)?;
-                Ok(CVal::Arr(self.call_rt(b, "kl_mat_vec_add", &[a, c]), Box::new(Ty::Dec)))
+                Ok(CVal::Arr(
+                    self.call_rt(b, "kl_mat_vec_add", &[a, c]),
+                    Box::new(Ty::Dec),
+                ))
             }
             ("ম্যাট্রিক্স", "ভেক্টর_বিয়োগ") => {
                 let a = self.lower_expr_arr(b, &args[0], env)?;
                 let c = self.lower_expr_arr(b, &args[1], env)?;
-                Ok(CVal::Arr(self.call_rt(b, "kl_mat_vec_sub", &[a, c]), Box::new(Ty::Dec)))
+                Ok(CVal::Arr(
+                    self.call_rt(b, "kl_mat_vec_sub", &[a, c]),
+                    Box::new(Ty::Dec),
+                ))
             }
             ("ম্যাট্রিক্স", "ভেক্টর_স্কেল") => {
                 let v = self.lower_expr_arr(b, &args[0], env)?;
                 let k = self.lower_expr_dec(b, &args[1], env)?;
-                Ok(CVal::Arr(self.call_rt(b, "kl_mat_vec_scale", &[v, k]), Box::new(Ty::Dec)))
+                Ok(CVal::Arr(
+                    self.call_rt(b, "kl_mat_vec_scale", &[v, k]),
+                    Box::new(Ty::Dec),
+                ))
             }
             ("ম্যাট্রিক্স", "ডট") => {
                 let a = self.lower_expr_arr(b, &args[0], env)?;
@@ -2907,7 +3649,10 @@ impl Gen {
             ("ম্যাট্রিক্স", "ক্রস") => {
                 let a = self.lower_expr_arr(b, &args[0], env)?;
                 let c = self.lower_expr_arr(b, &args[1], env)?;
-                Ok(CVal::Arr(self.call_rt(b, "kl_mat_cross", &[a, c]), Box::new(Ty::Dec)))
+                Ok(CVal::Arr(
+                    self.call_rt(b, "kl_mat_cross", &[a, c]),
+                    Box::new(Ty::Dec),
+                ))
             }
             ("ম্যাট্রিক্স", "নর্ম") => {
                 let v = self.lower_expr_arr(b, &args[0], env)?;
@@ -2916,31 +3661,49 @@ impl Gen {
             ("ম্যাট্রিক্স", "যোগ") => {
                 let a = self.lower_expr_arr(b, &args[0], env)?;
                 let c = self.lower_expr_arr(b, &args[1], env)?;
-                Ok(CVal::Arr(self.call_rt(b, "kl_mat_add", &[a, c]), Box::new(Ty::Arr(Box::new(Ty::Dec)))))
+                Ok(CVal::Arr(
+                    self.call_rt(b, "kl_mat_add", &[a, c]),
+                    Box::new(Ty::Arr(Box::new(Ty::Dec))),
+                ))
             }
             ("ম্যাট্রিক্স", "বিয়োগ") => {
                 let a = self.lower_expr_arr(b, &args[0], env)?;
                 let c = self.lower_expr_arr(b, &args[1], env)?;
-                Ok(CVal::Arr(self.call_rt(b, "kl_mat_sub", &[a, c]), Box::new(Ty::Arr(Box::new(Ty::Dec)))))
+                Ok(CVal::Arr(
+                    self.call_rt(b, "kl_mat_sub", &[a, c]),
+                    Box::new(Ty::Arr(Box::new(Ty::Dec))),
+                ))
             }
             ("ম্যাট্রিক্স", "স্কেল") => {
                 let m = self.lower_expr_arr(b, &args[0], env)?;
                 let k = self.lower_expr_dec(b, &args[1], env)?;
-                Ok(CVal::Arr(self.call_rt(b, "kl_mat_scale", &[m, k]), Box::new(Ty::Arr(Box::new(Ty::Dec)))))
+                Ok(CVal::Arr(
+                    self.call_rt(b, "kl_mat_scale", &[m, k]),
+                    Box::new(Ty::Arr(Box::new(Ty::Dec))),
+                ))
             }
             ("ম্যাট্রিক্স", "গুণ") => {
                 let a = self.lower_expr_arr(b, &args[0], env)?;
                 let c = self.lower_expr_arr(b, &args[1], env)?;
-                Ok(CVal::Arr(self.call_rt(b, "kl_mat_mul", &[a, c]), Box::new(Ty::Arr(Box::new(Ty::Dec)))))
+                Ok(CVal::Arr(
+                    self.call_rt(b, "kl_mat_mul", &[a, c]),
+                    Box::new(Ty::Arr(Box::new(Ty::Dec))),
+                ))
             }
             ("ম্যাট্রিক্স", "ভেক্টর_গুণ") => {
                 let m = self.lower_expr_arr(b, &args[0], env)?;
                 let v = self.lower_expr_arr(b, &args[1], env)?;
-                Ok(CVal::Arr(self.call_rt(b, "kl_mat_vec_mul", &[m, v]), Box::new(Ty::Dec)))
+                Ok(CVal::Arr(
+                    self.call_rt(b, "kl_mat_vec_mul", &[m, v]),
+                    Box::new(Ty::Dec),
+                ))
             }
             ("ম্যাট্রিক্স", "ট্রান্সপোজ") => {
                 let m = self.lower_expr_arr(b, &args[0], env)?;
-                Ok(CVal::Arr(self.call_rt(b, "kl_mat_transpose", &[m]), Box::new(Ty::Arr(Box::new(Ty::Dec)))))
+                Ok(CVal::Arr(
+                    self.call_rt(b, "kl_mat_transpose", &[m]),
+                    Box::new(Ty::Arr(Box::new(Ty::Dec))),
+                ))
             }
             ("ম্যাট্রিক্স", "নির্ণায়ক") => {
                 let m = self.lower_expr_arr(b, &args[0], env)?;
@@ -2952,16 +3715,26 @@ impl Gen {
             }
             ("ম্যাট্রিক্স", "বিপরীত") => {
                 let m = self.lower_expr_arr(b, &args[0], env)?;
-                Ok(CVal::Arr(self.call_rt(b, "kl_mat_inv", &[m]), Box::new(Ty::Arr(Box::new(Ty::Dec)))))
+                Ok(CVal::Arr(
+                    self.call_rt(b, "kl_mat_inv", &[m]),
+                    Box::new(Ty::Arr(Box::new(Ty::Dec))),
+                ))
             }
             ("ম্যাট্রিক্স", "অভেদক") => {
                 let n = self.lower_expr_num(b, &args[0], env)?;
-                Ok(CVal::Arr(self.call_rt(b, "kl_mat_identity", &[n]), Box::new(Ty::Arr(Box::new(Ty::Dec)))))
+                Ok(CVal::Arr(
+                    self.call_rt(b, "kl_mat_identity", &[n]),
+                    Box::new(Ty::Arr(Box::new(Ty::Dec))),
+                ))
             }
-            ("ম্যাট্রিক্স", "শূন্য_ম্যাট্রিক্স") => {
+            ("ম্যাট্রিক্স", "শূন্য_ম্যাট্রিক্স") =>
+            {
                 let rows = self.lower_expr_num(b, &args[0], env)?;
                 let cols = self.lower_expr_num(b, &args[1], env)?;
-                Ok(CVal::Arr(self.call_rt(b, "kl_mat_zeros", &[rows, cols]), Box::new(Ty::Arr(Box::new(Ty::Dec)))))
+                Ok(CVal::Arr(
+                    self.call_rt(b, "kl_mat_zeros", &[rows, cols]),
+                    Box::new(Ty::Arr(Box::new(Ty::Dec))),
+                ))
             }
 
             // জ্যামিতি — বিন্দু = দশমিক[] ([x, y]), বহুভুজ = দশমিক[][]
@@ -2970,14 +3743,22 @@ impl Gen {
                 let y1 = self.lower_expr_dec(b, &args[1], env)?;
                 let x2 = self.lower_expr_dec(b, &args[2], env)?;
                 let y2 = self.lower_expr_dec(b, &args[3], env)?;
-                Ok(CVal::Dec(self.call_rt(b, "kl_geo_distance", &[x1, y1, x2, y2])))
+                Ok(CVal::Dec(self.call_rt(
+                    b,
+                    "kl_geo_distance",
+                    &[x1, y1, x2, y2],
+                )))
             }
             ("জ্যামিতি", "কোণ") => {
                 let x1 = self.lower_expr_dec(b, &args[0], env)?;
                 let y1 = self.lower_expr_dec(b, &args[1], env)?;
                 let x2 = self.lower_expr_dec(b, &args[2], env)?;
                 let y2 = self.lower_expr_dec(b, &args[3], env)?;
-                Ok(CVal::Dec(self.call_rt(b, "kl_geo_angle", &[x1, y1, x2, y2])))
+                Ok(CVal::Dec(self.call_rt(
+                    b,
+                    "kl_geo_angle",
+                    &[x1, y1, x2, y2],
+                )))
             }
             ("জ্যামিতি", "ঘোরানো") => {
                 let x = self.lower_expr_dec(b, &args[0], env)?;
@@ -2985,7 +3766,10 @@ impl Gen {
                 let cx = self.lower_expr_dec(b, &args[2], env)?;
                 let cy = self.lower_expr_dec(b, &args[3], env)?;
                 let angle = self.lower_expr_dec(b, &args[4], env)?;
-                Ok(CVal::Arr(self.call_rt(b, "kl_geo_rotate", &[x, y, cx, cy, angle]), Box::new(Ty::Dec)))
+                Ok(CVal::Arr(
+                    self.call_rt(b, "kl_geo_rotate", &[x, y, cx, cy, angle]),
+                    Box::new(Ty::Dec),
+                ))
             }
             ("জ্যামিতি", "বৃত্তের_ক্ষেত্রফল") => {
                 let r = self.lower_expr_dec(b, &args[0], env)?;
@@ -2993,9 +3777,14 @@ impl Gen {
             }
             ("জ্যামিতি", "বৃত্তের_পরিধি") => {
                 let r = self.lower_expr_dec(b, &args[0], env)?;
-                Ok(CVal::Dec(self.call_rt(b, "kl_geo_circle_circumference", &[r])))
+                Ok(CVal::Dec(self.call_rt(
+                    b,
+                    "kl_geo_circle_circumference",
+                    &[r],
+                )))
             }
-            ("জ্যামিতি", "উপবৃত্তের_ক্ষেত্রফল") => {
+            ("জ্যামিতি", "উপবৃত্তের_ক্ষেত্রফল") =>
+            {
                 let rx = self.lower_expr_dec(b, &args[0], env)?;
                 let ry = self.lower_expr_dec(b, &args[1], env)?;
                 Ok(CVal::Dec(self.call_rt(b, "kl_geo_ellipse_area", &[rx, ry])))
@@ -3003,16 +3792,25 @@ impl Gen {
             ("জ্যামিতি", "উপবৃত্তের_পরিধি") => {
                 let rx = self.lower_expr_dec(b, &args[0], env)?;
                 let ry = self.lower_expr_dec(b, &args[1], env)?;
-                Ok(CVal::Dec(self.call_rt(b, "kl_geo_ellipse_circumference", &[rx, ry])))
+                Ok(CVal::Dec(self.call_rt(
+                    b,
+                    "kl_geo_ellipse_circumference",
+                    &[rx, ry],
+                )))
             }
-            ("জ্যামিতি", "ত্রিভুজের_ক্ষেত্রফল") => {
+            ("জ্যামিতি", "ত্রিভুজের_ক্ষেত্রফল") =>
+            {
                 let x1 = self.lower_expr_dec(b, &args[0], env)?;
                 let y1 = self.lower_expr_dec(b, &args[1], env)?;
                 let x2 = self.lower_expr_dec(b, &args[2], env)?;
                 let y2 = self.lower_expr_dec(b, &args[3], env)?;
                 let x3 = self.lower_expr_dec(b, &args[4], env)?;
                 let y3 = self.lower_expr_dec(b, &args[5], env)?;
-                Ok(CVal::Dec(self.call_rt(b, "kl_geo_triangle_area", &[x1, y1, x2, y2, x3, y3])))
+                Ok(CVal::Dec(self.call_rt(
+                    b,
+                    "kl_geo_triangle_area",
+                    &[x1, y1, x2, y2, x3, y3],
+                )))
             }
             ("জ্যামিতি", "বহুভুজের_ক্ষেত্রফল") => {
                 let pts = self.lower_expr_arr(b, &args[0], env)?;
@@ -3039,19 +3837,31 @@ impl Gen {
             ("জ্যামিতি", "সিলিন্ডারের_আয়তন") => {
                 let r = self.lower_expr_dec(b, &args[0], env)?;
                 let h = self.lower_expr_dec(b, &args[1], env)?;
-                Ok(CVal::Dec(self.call_rt(b, "kl_geo_cylinder_volume", &[r, h])))
+                Ok(CVal::Dec(self.call_rt(
+                    b,
+                    "kl_geo_cylinder_volume",
+                    &[r, h],
+                )))
             }
-            ("জ্যামিতি", "সিলিন্ডারের_পৃষ্ঠফল") => {
+            ("জ্যামিতি", "সিলিন্ডারের_পৃষ্ঠফল") =>
+            {
                 let r = self.lower_expr_dec(b, &args[0], env)?;
                 let h = self.lower_expr_dec(b, &args[1], env)?;
-                Ok(CVal::Dec(self.call_rt(b, "kl_geo_cylinder_surface", &[r, h])))
+                Ok(CVal::Dec(self.call_rt(
+                    b,
+                    "kl_geo_cylinder_surface",
+                    &[r, h],
+                )))
             }
             ("জ্যামিতি", "নিয়মিত_বহুভুজ") => {
                 let cx = self.lower_expr_dec(b, &args[0], env)?;
                 let cy = self.lower_expr_dec(b, &args[1], env)?;
                 let r = self.lower_expr_dec(b, &args[2], env)?;
                 let n = self.lower_expr_num(b, &args[3], env)?;
-                Ok(CVal::Arr(self.call_rt(b, "kl_geo_regular_polygon", &[cx, cy, r, n]), Box::new(Ty::Arr(Box::new(Ty::Dec)))))
+                Ok(CVal::Arr(
+                    self.call_rt(b, "kl_geo_regular_polygon", &[cx, cy, r, n]),
+                    Box::new(Ty::Arr(Box::new(Ty::Dec))),
+                ))
             }
             ("জ্যামিতি", "উপবৃত্ত_বিন্দু") => {
                 let cx = self.lower_expr_dec(b, &args[0], env)?;
@@ -3059,7 +3869,10 @@ impl Gen {
                 let rx = self.lower_expr_dec(b, &args[2], env)?;
                 let ry = self.lower_expr_dec(b, &args[3], env)?;
                 let n = self.lower_expr_num(b, &args[4], env)?;
-                Ok(CVal::Arr(self.call_rt(b, "kl_geo_ellipse_points", &[cx, cy, rx, ry, n]), Box::new(Ty::Arr(Box::new(Ty::Dec)))))
+                Ok(CVal::Arr(
+                    self.call_rt(b, "kl_geo_ellipse_points", &[cx, cy, rx, ry, n]),
+                    Box::new(Ty::Arr(Box::new(Ty::Dec))),
+                ))
             }
             ("জ্যামিতি", "রেখার_ছেদ") => {
                 let x1 = self.lower_expr_dec(b, &args[0], env)?;
@@ -3070,13 +3883,24 @@ impl Gen {
                 let y3 = self.lower_expr_dec(b, &args[5], env)?;
                 let x4 = self.lower_expr_dec(b, &args[6], env)?;
                 let y4 = self.lower_expr_dec(b, &args[7], env)?;
-                Ok(CVal::Arr(self.call_rt(b, "kl_geo_line_intersect", &[x1, y1, x2, y2, x3, y3, x4, y4]), Box::new(Ty::Dec)))
+                Ok(CVal::Arr(
+                    self.call_rt(
+                        b,
+                        "kl_geo_line_intersect",
+                        &[x1, y1, x2, y2, x3, y3, x4, y4],
+                    ),
+                    Box::new(Ty::Dec),
+                ))
             }
             ("জ্যামিতি", "বিন্দু_বহুভুজে_আছে") => {
                 let px = self.lower_expr_dec(b, &args[0], env)?;
                 let py = self.lower_expr_dec(b, &args[1], env)?;
                 let pts = self.lower_expr_arr(b, &args[2], env)?;
-                Ok(CVal::Bool(self.call_rt(b, "kl_geo_point_in_polygon", &[px, py, pts])))
+                Ok(CVal::Bool(self.call_rt(
+                    b,
+                    "kl_geo_point_in_polygon",
+                    &[px, py, pts],
+                )))
             }
 
             // পরিসংখ্যান
@@ -3117,27 +3941,45 @@ impl Gen {
             ("পরিসংখ্যান", "রৈখিক_রিগ্রেশন") => {
                 let x = self.lower_expr_arr(b, &args[0], env)?;
                 let y = self.lower_expr_arr(b, &args[1], env)?;
-                Ok(CVal::Arr(self.call_rt(b, "kl_stat_linreg", &[x, y]), Box::new(Ty::Dec)))
+                Ok(CVal::Arr(
+                    self.call_rt(b, "kl_stat_linreg", &[x, y]),
+                    Box::new(Ty::Dec),
+                ))
             }
 
-            ("সিস্টেম", "আর্গুমেন্ট") => {
-                Ok(CVal::Arr(self.call_rt(b, "kl_sys_args", &[]), Box::new(Ty::Txt)))
-            }
+            ("সিস্টেম", "আর্গুমেন্ট") => Ok(CVal::Arr(
+                self.call_rt(b, "kl_sys_args", &[]),
+                Box::new(Ty::Txt),
+            )),
             ("সিস্টেম", "পরিবেশ") => {
                 let name = self.lower_expr_txt(b, &args[0], env)?;
                 Ok(CVal::Txt(self.call_rt(b, "kl_sys_env", &[name])))
             }
 
-            ("সময়", "এখন_মিলিসেকেন্ড") => Ok(CVal::Num(self.call_rt(b, "kl_time_now_ms", &[]))),
-            ("সময়", "সেকেন্ড") => Ok(CVal::Dec(self.call_rt(b, "kl_time_clock", &[]))),
+            ("সময়", "এখন_মিলিসেকেন্ড") => {
+                Ok(CVal::Num(self.call_rt(b, "kl_time_now_ms", &[])))
+            }
+            ("সময়", "সেকেন্ড") => {
+                Ok(CVal::Dec(self.call_rt(b, "kl_time_clock", &[])))
+            }
             ("সময়", "বছর") => Ok(CVal::Num(self.call_rt(b, "kl_time_year", &[]))),
             ("সময়", "মাস") => Ok(CVal::Num(self.call_rt(b, "kl_time_month", &[]))),
             ("সময়", "দিন") => Ok(CVal::Num(self.call_rt(b, "kl_time_day", &[]))),
-            ("সময়", "ঘণ্টা") => Ok(CVal::Num(self.call_rt(b, "kl_time_hour", &[]))),
-            ("সময়", "মিনিট") => Ok(CVal::Num(self.call_rt(b, "kl_time_minute", &[]))),
-            ("সময়", "সেকেন্ড_অংশ") => Ok(CVal::Num(self.call_rt(b, "kl_time_second_part", &[]))),
-            ("সময়", "সপ্তাহের_দিন") => Ok(CVal::Num(self.call_rt(b, "kl_time_weekday", &[]))),
-            ("সময়", "বর্তমান_তারিখ_লেখা") => Ok(CVal::Txt(self.call_rt(b, "kl_time_now_str", &[]))),
+            ("সময়", "ঘণ্টা") => {
+                Ok(CVal::Num(self.call_rt(b, "kl_time_hour", &[])))
+            }
+            ("সময়", "মিনিট") => {
+                Ok(CVal::Num(self.call_rt(b, "kl_time_minute", &[])))
+            }
+            ("সময়", "সেকেন্ড_অংশ") => {
+                Ok(CVal::Num(self.call_rt(b, "kl_time_second_part", &[])))
+            }
+            ("সময়", "সপ্তাহের_দিন") => {
+                Ok(CVal::Num(self.call_rt(b, "kl_time_weekday", &[])))
+            }
+            ("সময়", "বর্তমান_তারিখ_লেখা") => {
+                Ok(CVal::Txt(self.call_rt(b, "kl_time_now_str", &[])))
+            }
             ("সময়", "তারিখ_লেখা") => {
                 let ms = self.lower_expr_num(b, &args[0], env)?;
                 Ok(CVal::Txt(self.call_rt(b, "kl_time_format_ms", &[ms])))
@@ -3155,12 +3997,22 @@ impl Gen {
         }
     }
 
-    fn lower_let(&mut self, b: &mut FunctionBuilder, name: &Ident, ty_hint: Option<&TypeExpr>, init: &Expr, env: &mut Env) -> Result<(), String> {
+    fn lower_let(
+        &mut self,
+        b: &mut FunctionBuilder,
+        name: &Ident,
+        ty_hint: Option<&TypeExpr>,
+        init: &Expr,
+        env: &mut Env,
+    ) -> Result<(), String> {
         // `ম্যাপ_তৈরি()` carries no type info of its own — unlike array
         // literals (inferred from their elements), an empty map's key/value
         // types can only come from the `ধরি x: ম্যাপ[K, V] = ...` annotation.
         if is_map_new_call(init) {
-            let TypeExpr::Map(k, val) = ty_hint.ok_or("M3 codegen: 'ম্যাপ_তৈরি()' ব্যবহারে টাইপ টীকা আবশ্যক, যেমন `ধরি x: ম্যাপ[লেখা, সংখ্যা] = ...`")? else {
+            let TypeExpr::Map(k, val) = ty_hint.ok_or(
+                "M3 codegen: 'ম্যাপ_তৈরি()' ব্যবহারে টাইপ টীকা আবশ্যক, যেমন `ধরি x: ম্যাপ[লেখা, সংখ্যা] = ...`",
+            )?
+            else {
                 return Err("M3 codegen: 'ম্যাপ_তৈরি()'-এর টাইপ টীকা অবশ্যই 'ম্যাপ[K, V]' হতে হবে".into());
             };
             let key_ty = self.resolve_type(k);
@@ -3233,7 +4085,11 @@ impl Gen {
 
         b.switch_to_block(ok_blk);
         b.seal_block(ok_blk);
-        let r = if matches!(op, BinOp::Mod) { b.ins().srem(a, c) } else { b.ins().sdiv(a, c) };
+        let r = if matches!(op, BinOp::Mod) {
+            b.ins().srem(a, c)
+        } else {
+            b.ins().sdiv(a, c)
+        };
         b.ins().jump(merge_blk, &[BlockArg::Value(r)]);
 
         b.switch_to_block(merge_blk);
@@ -3342,7 +4198,8 @@ impl Gen {
             // statement as terminating, so no further code is emitted into it.
             b.switch_to_block(done_blk);
             b.seal_block(done_blk);
-            b.ins().trap(cranelift_codegen::ir::TrapCode::unwrap_user(1));
+            b.ins()
+                .trap(cranelift_codegen::ir::TrapCode::unwrap_user(1));
             return Ok(true);
         }
         b.switch_to_block(done_blk);
@@ -3350,7 +4207,11 @@ impl Gen {
         Ok(false)
     }
 
-    fn decref_scope(&mut self, b: &mut FunctionBuilder, scope: &HashMap<String, Sym>) -> Result<(), String> {
+    fn decref_scope(
+        &mut self,
+        b: &mut FunctionBuilder,
+        scope: &HashMap<String, Sym>,
+    ) -> Result<(), String> {
         for sym in scope.values() {
             if is_owning(&sym.ty) {
                 let v = b.use_var(sym.var);
@@ -3360,7 +4221,13 @@ impl Gen {
         Ok(())
     }
 
-    fn lower_stmts(&mut self, b: &mut FunctionBuilder, stmts: &[Stmt], env: &mut Env, loops: &mut Vec<LoopCtx>) -> Result<bool, String> {
+    fn lower_stmts(
+        &mut self,
+        b: &mut FunctionBuilder,
+        stmts: &[Stmt],
+        env: &mut Env,
+        loops: &mut Vec<LoopCtx>,
+    ) -> Result<bool, String> {
         env.push();
         let mut term = false;
         for s in stmts {
@@ -3376,7 +4243,13 @@ impl Gen {
         Ok(term)
     }
 
-    fn lower_stmt(&mut self, b: &mut FunctionBuilder, s: &Stmt, env: &mut Env, loops: &mut Vec<LoopCtx>) -> Result<bool, String> {
+    fn lower_stmt(
+        &mut self,
+        b: &mut FunctionBuilder,
+        s: &Stmt,
+        env: &mut Env,
+        loops: &mut Vec<LoopCtx>,
+    ) -> Result<bool, String> {
         match s {
             Stmt::Var(v) => {
                 self.lower_let(b, &v.name, v.ty.as_ref(), &v.init, env)?;
@@ -3414,14 +4287,18 @@ impl Gen {
                 Ok(true)
             }
             Stmt::Break(_) => {
-                let ctx = loops.last().ok_or("M2 codegen: break লুপের বাইরে ব্যবহার করা যায় না")?;
+                let ctx = loops
+                    .last()
+                    .ok_or("M2 codegen: break লুপের বাইরে ব্যবহার করা যায় না")?;
                 let (target, depth) = (ctx.break_block, ctx.try_depth);
                 self.unwind_tries(b, depth);
                 b.ins().jump(target, &[]);
                 Ok(true)
             }
             Stmt::Continue(_) => {
-                let ctx = loops.last().ok_or("M2 codegen: continue লুপের বাইরে ব্যবহার করা যায় না")?;
+                let ctx = loops
+                    .last()
+                    .ok_or("M2 codegen: continue লুপের বাইরে ব্যবহার করা যায় না")?;
                 let (target, depth) = (ctx.continue_block, ctx.try_depth);
                 self.unwind_tries(b, depth);
                 b.ins().jump(target, &[]);
@@ -3440,7 +4317,13 @@ impl Gen {
     /// Lowers one `ডিসপ্লে` widget node into `kl_ui_*` runtime calls.
     /// Container widgets (সারি/কলাম/কার্ড/ডায়ালগ/স্ক্রল) push/pop the
     /// runtime's build stack around their children.
-    fn lower_widget(&mut self, b: &mut FunctionBuilder, w: &WidgetNode, env: &mut Env, loops: &mut Vec<LoopCtx>) -> Result<(), String> {
+    fn lower_widget(
+        &mut self,
+        b: &mut FunctionBuilder,
+        w: &WidgetNode,
+        env: &mut Env,
+        loops: &mut Vec<LoopCtx>,
+    ) -> Result<(), String> {
         let container_kind = match w.kw.as_str() {
             "সারি" => Some("kl_ui_row_kind"),
             "কলাম" => Some("kl_ui_col_kind"),
@@ -3463,11 +4346,23 @@ impl Gen {
 
         match w.kw.as_str() {
             "টেক্সট" => {
-                let t = self.lower_expr_txt(b, w.args.first().ok_or("M4 codegen: টেক্সট() একটি আর্গুমেন্ট নেয়")?, env)?;
+                let t = self.lower_expr_txt(
+                    b,
+                    w.args
+                        .first()
+                        .ok_or("M4 codegen: টেক্সট() একটি আর্গুমেন্ট নেয়")?,
+                    env,
+                )?;
                 self.call_rt_void(b, "kl_ui_text", &[t]);
             }
             "বাটন" => {
-                let t = self.lower_expr_txt(b, w.args.first().ok_or("M4 codegen: বাটন() অন্তত একটি আর্গুমেন্ট নেয়")?, env)?;
+                let t = self.lower_expr_txt(
+                    b,
+                    w.args
+                        .first()
+                        .ok_or("M4 codegen: বাটন() অন্তত একটি আর্গুমেন্ট নেয়")?,
+                    env,
+                )?;
                 // Optional 2nd arg is a bare function name used as a click
                 // handler — Kolom has no first-class functions, so this is
                 // resolved statically to that function's address here.
@@ -3476,7 +4371,11 @@ impl Gen {
                         let ExprKind::Ident(id) = &h.kind else {
                             return Err("M4 codegen: বাটন()-এর হ্যান্ডলার একটি ফাংশনের নাম হতে হবে".into());
                         };
-                        let info = self.funcs.get(&id.name).cloned().ok_or_else(|| format!("অজানা ফাংশন '{}'", id.name))?;
+                        let info = self
+                            .funcs
+                            .get(&id.name)
+                            .cloned()
+                            .ok_or_else(|| format!("অজানা ফাংশন '{}'", id.name))?;
                         let fref = self.module.declare_func_in_func(info.id, b.func);
                         b.ins().func_addr(self.ptr_ty, fref)
                     }
@@ -3486,12 +4385,26 @@ impl Gen {
             }
             "ইনপুট" => self.call_rt_void(b, "kl_ui_input", &[]),
             "ক্যানভাস" => {
-                let cw = self.lower_expr_num(b, w.args.first().ok_or("M4 codegen: ক্যানভাস() দুটি আর্গুমেন্ট নেয়")?, env)?;
-                let ch = self.lower_expr_num(b, w.args.get(1).ok_or("M4 codegen: ক্যানভাস() দুটি আর্গুমেন্ট নেয়")?, env)?;
+                let cw = self.lower_expr_num(
+                    b,
+                    w.args
+                        .first()
+                        .ok_or("M4 codegen: ক্যানভাস() দুটি আর্গুমেন্ট নেয়")?,
+                    env,
+                )?;
+                let ch = self.lower_expr_num(
+                    b,
+                    w.args.get(1).ok_or("M4 codegen: ক্যানভাস() দুটি আর্গুমেন্ট নেয়")?,
+                    env,
+                )?;
                 self.call_rt_void(b, "kl_ui_canvas", &[cw, ch]);
             }
             "ছবি" => {
-                let p = self.lower_expr_txt(b, w.args.first().ok_or("M4 codegen: ছবি() একটি আর্গুমেন্ট নেয়")?, env)?;
+                let p = self.lower_expr_txt(
+                    b,
+                    w.args.first().ok_or("M4 codegen: ছবি() একটি আর্গুমেন্ট নেয়")?,
+                    env,
+                )?;
                 self.call_rt_void(b, "kl_ui_image", &[p]);
             }
             other => return Err(format!("M4 codegen: '{}' উইজেট এখনো সমর্থিত নয়", other)),
@@ -3499,11 +4412,21 @@ impl Gen {
         Ok(())
     }
 
-    fn lower_if(&mut self, b: &mut FunctionBuilder, ifs: &IfStmt, env: &mut Env, loops: &mut Vec<LoopCtx>) -> Result<bool, String> {
+    fn lower_if(
+        &mut self,
+        b: &mut FunctionBuilder,
+        ifs: &IfStmt,
+        env: &mut Env,
+        loops: &mut Vec<LoopCtx>,
+    ) -> Result<bool, String> {
         let cond = self.lower_expr_bool(b, &ifs.cond, env)?;
         let then_blk = b.create_block();
         let merge_blk = b.create_block();
-        let else_blk = if ifs.els.is_some() { b.create_block() } else { merge_blk };
+        let else_blk = if ifs.els.is_some() {
+            b.create_block()
+        } else {
+            merge_blk
+        };
         b.ins().brif(cond, then_blk, &[], else_blk, &[]);
 
         b.switch_to_block(then_blk);
@@ -3530,7 +4453,13 @@ impl Gen {
         Ok(false)
     }
 
-    fn lower_while(&mut self, b: &mut FunctionBuilder, w: &WhileStmt, env: &mut Env, loops: &mut Vec<LoopCtx>) -> Result<bool, String> {
+    fn lower_while(
+        &mut self,
+        b: &mut FunctionBuilder,
+        w: &WhileStmt,
+        env: &mut Env,
+        loops: &mut Vec<LoopCtx>,
+    ) -> Result<bool, String> {
         let header = b.create_block();
         let body_blk = b.create_block();
         let merge = b.create_block();
@@ -3542,7 +4471,11 @@ impl Gen {
 
         b.switch_to_block(body_blk);
         b.seal_block(body_blk);
-        loops.push(LoopCtx { continue_block: header, break_block: merge, try_depth: self.try_depth });
+        loops.push(LoopCtx {
+            continue_block: header,
+            break_block: merge,
+            try_depth: self.try_depth,
+        });
         let term = self.lower_stmts(b, &w.body.stmts, env, loops)?;
         loops.pop();
         if !term {
@@ -3555,7 +4488,13 @@ impl Gen {
         Ok(false)
     }
 
-    fn lower_count_loop(&mut self, b: &mut FunctionBuilder, l: &LoopStmt, env: &mut Env, loops: &mut Vec<LoopCtx>) -> Result<bool, String> {
+    fn lower_count_loop(
+        &mut self,
+        b: &mut FunctionBuilder,
+        l: &LoopStmt,
+        env: &mut Env,
+        loops: &mut Vec<LoopCtx>,
+    ) -> Result<bool, String> {
         let count_val = self.lower_expr_num(b, &l.count, env)?;
         let counter = b.declare_var(types::I64);
         let zero = b.ins().iconst(types::I64, 0);
@@ -3574,7 +4513,11 @@ impl Gen {
 
         b.switch_to_block(body_blk);
         b.seal_block(body_blk);
-        loops.push(LoopCtx { continue_block: incr_blk, break_block: merge, try_depth: self.try_depth });
+        loops.push(LoopCtx {
+            continue_block: incr_blk,
+            break_block: merge,
+            try_depth: self.try_depth,
+        });
         let term = self.lower_stmts(b, &l.body.stmts, env, loops)?;
         loops.pop();
         if !term {
@@ -3595,7 +4538,13 @@ impl Gen {
         Ok(false)
     }
 
-    fn lower_foreach(&mut self, b: &mut FunctionBuilder, fe: &ForEachStmt, env: &mut Env, loops: &mut Vec<LoopCtx>) -> Result<bool, String> {
+    fn lower_foreach(
+        &mut self,
+        b: &mut FunctionBuilder,
+        fe: &ForEachStmt,
+        env: &mut Env,
+        loops: &mut Vec<LoopCtx>,
+    ) -> Result<bool, String> {
         let iter_val = self.lower_expr(b, &fe.iter, env)?;
         let (arr_ptr, elem_ty) = match iter_val {
             CVal::Arr(p, t) => (p, *t),
@@ -3642,9 +4591,19 @@ impl Gen {
             Pattern::Variant { name, binds, .. } if binds.is_empty() => name.name.clone(),
             _ => "item".to_string(), // fallback for tuple/wildcard
         };
-        env.insert(var_name, Sym { ty: elem_ty, var: loop_var });
+        env.insert(
+            var_name,
+            Sym {
+                ty: elem_ty,
+                var: loop_var,
+            },
+        );
 
-        loops.push(LoopCtx { continue_block: incr_blk, break_block: merge, try_depth: self.try_depth });
+        loops.push(LoopCtx {
+            continue_block: incr_blk,
+            break_block: merge,
+            try_depth: self.try_depth,
+        });
         let term = self.lower_stmts(b, &fe.body.stmts, env, loops)?;
         loops.pop();
         let loopvar_scope = env.pop_scope();
@@ -3702,7 +4661,11 @@ impl Gen {
     }
 
     fn lower_func(&mut self, name: &str, params: &[Param], body: &Block) -> Result<(), String> {
-        let info = self.funcs.get(name).cloned().expect("function was pre-declared");
+        let info = self
+            .funcs
+            .get(name)
+            .cloned()
+            .expect("function was pre-declared");
         let sig = self.make_signature(&info.params, &info.ret)?;
         let mut ctx = self.module.make_context();
         ctx.func.signature = sig;
@@ -3732,7 +4695,9 @@ impl Gen {
             let cfg = self.module.target_config();
             b.finalize(cfg);
         }
-        self.module.define_function(info.id, &mut ctx).map_err(|e| e.to_string())?;
+        self.module
+            .define_function(info.id, &mut ctx)
+            .map_err(|e| e.to_string())?;
         self.module.clear_context(&mut ctx);
         Ok(())
     }
@@ -3763,12 +4728,19 @@ impl Gen {
             let cfg = self.module.target_config();
             b.finalize(cfg);
         }
-        self.module.define_function(build_id, &mut ctx).map_err(|e| e.to_string())?;
+        self.module
+            .define_function(build_id, &mut ctx)
+            .map_err(|e| e.to_string())?;
         self.module.clear_context(&mut ctx);
         Ok(())
     }
 
-    fn lower_main(&mut self, main_id: FuncId, app: &AppDecl, build_ui: Option<FuncId>) -> Result<(), String> {
+    fn lower_main(
+        &mut self,
+        main_id: FuncId,
+        app: &AppDecl,
+        build_ui: Option<FuncId>,
+    ) -> Result<(), String> {
         let mut sig = self.module.make_signature();
         sig.returns.push(AbiParam::new(types::I32));
         let mut ctx = self.module.make_context();
@@ -3798,7 +4770,11 @@ impl Gen {
             // body statements like `গ্রাফিক্স.টিক(...)` install timers on
             // that window.
             if build_ui.is_some() {
-                let title = app.name.as_ref().map(|n| n.name.clone()).unwrap_or_else(|| "কলম".to_string());
+                let title = app
+                    .name
+                    .as_ref()
+                    .map(|n| n.name.clone())
+                    .unwrap_or_else(|| "কলম".to_string());
                 let title_val = self.make_str(&mut b, title.as_bytes())?;
                 let tv = cval_value(&title_val);
                 self.call_rt_void(&mut b, "kl_ui_init", &[tv]);
@@ -3821,13 +4797,19 @@ impl Gen {
             let cfg = self.module.target_config();
             b.finalize(cfg);
         }
-        self.module.define_function(main_id, &mut ctx).map_err(|e| e.to_string())?;
+        self.module
+            .define_function(main_id, &mut ctx)
+            .map_err(|e| e.to_string())?;
         self.module.clear_context(&mut ctx);
         Ok(())
     }
 
     fn generate_struct_drop(&mut self, name: &str) -> Result<(), String> {
-        let layout = self.structs.get(name).cloned().expect("struct pre-declared");
+        let layout = self
+            .structs
+            .get(name)
+            .cloned()
+            .expect("struct pre-declared");
         let mut sig = self.module.make_signature();
         sig.params.push(AbiParam::new(self.ptr_ty));
         let mut ctx = self.module.make_context();
@@ -3852,7 +4834,9 @@ impl Gen {
             let cfg = self.module.target_config();
             b.finalize(cfg);
         }
-        self.module.define_function(layout.drop_id, &mut ctx).map_err(|e| e.to_string())?;
+        self.module
+            .define_function(layout.drop_id, &mut ctx)
+            .map_err(|e| e.to_string())?;
         self.module.clear_context(&mut ctx);
         Ok(())
     }
@@ -3862,7 +4846,11 @@ impl Gen {
     /// be handed to `kl_arr_new`/`kl_shared_new` as a drop callback — see
     /// `StructLayout::full_decref_id`.
     fn generate_struct_full_decref(&mut self, name: &str) -> Result<(), String> {
-        let layout = self.structs.get(name).cloned().expect("struct pre-declared");
+        let layout = self
+            .structs
+            .get(name)
+            .cloned()
+            .expect("struct pre-declared");
         let mut sig = self.module.make_signature();
         sig.params.push(AbiParam::new(self.ptr_ty));
         let mut ctx = self.module.make_context();
@@ -3884,7 +4872,9 @@ impl Gen {
             let cfg = self.module.target_config();
             b.finalize(cfg);
         }
-        self.module.define_function(layout.full_decref_id, &mut ctx).map_err(|e| e.to_string())?;
+        self.module
+            .define_function(layout.full_decref_id, &mut ctx)
+            .map_err(|e| e.to_string())?;
         self.module.clear_context(&mut ctx);
         Ok(())
     }
@@ -3903,10 +4893,16 @@ impl Gen {
             b.switch_to_block(entry);
             b.seal_block(entry);
             let self_ptr = b.block_params(entry)[0];
-            let tag = b.ins().load(types::I64, MemFlagsData::trusted(), self_ptr, 8);
+            let tag = b
+                .ins()
+                .load(types::I64, MemFlagsData::trusted(), self_ptr, 8);
             let done = b.create_block();
 
-            for variant in layout.variants.iter().filter(|variant| variant.payload.iter().any(is_owning)) {
+            for variant in layout
+                .variants
+                .iter()
+                .filter(|variant| variant.payload.iter().any(is_owning))
+            {
                 let arm = b.create_block();
                 let next = b.create_block();
                 let expected = b.ins().iconst(types::I64, variant.tag);
@@ -3917,7 +4913,12 @@ impl Gen {
                 b.seal_block(arm);
                 for (index, ty) in variant.payload.iter().enumerate() {
                     if is_owning(ty) {
-                        let value = b.ins().load(self.clif_ty_of(ty), MemFlagsData::trusted(), self_ptr, (16 + index * 8) as i32);
+                        let value = b.ins().load(
+                            self.clif_ty_of(ty),
+                            MemFlagsData::trusted(),
+                            self_ptr,
+                            (16 + index * 8) as i32,
+                        );
                         self.emit_decref(&mut b, ty, value)?;
                     }
                 }
@@ -3933,7 +4934,9 @@ impl Gen {
             let cfg = self.module.target_config();
             b.finalize(cfg);
         }
-        self.module.define_function(layout.drop_id, &mut ctx).map_err(|e| e.to_string())?;
+        self.module
+            .define_function(layout.drop_id, &mut ctx)
+            .map_err(|e| e.to_string())?;
         self.module.clear_context(&mut ctx);
         Ok(())
     }
@@ -3961,7 +4964,9 @@ impl Gen {
             let cfg = self.module.target_config();
             b.finalize(cfg);
         }
-        self.module.define_function(layout.full_decref_id, &mut ctx).map_err(|e| e.to_string())?;
+        self.module
+            .define_function(layout.full_decref_id, &mut ctx)
+            .map_err(|e| e.to_string())?;
         self.module.clear_context(&mut ctx);
         Ok(())
     }
@@ -4012,7 +5017,12 @@ fn bool_binop(b: &mut FunctionBuilder, op: BinOp, a: Value, c: Value) -> Result<
     })
 }
 
-fn declare_import(module: &mut ObjectModule, name: &str, params: &[ClifType], rets: &[ClifType]) -> Result<FuncId, String> {
+fn declare_import(
+    module: &mut ObjectModule,
+    name: &str,
+    params: &[ClifType],
+    rets: &[ClifType],
+) -> Result<FuncId, String> {
     let mut sig = module.make_signature();
     for p in params {
         sig.params.push(AbiParam::new(*p));
@@ -4020,7 +5030,9 @@ fn declare_import(module: &mut ObjectModule, name: &str, params: &[ClifType], re
     for r in rets {
         sig.returns.push(AbiParam::new(*r));
     }
-    module.declare_function(name, Linkage::Import, &sig).map_err(|e| e.to_string())
+    module
+        .declare_function(name, Linkage::Import, &sig)
+        .map_err(|e| e.to_string())
 }
 
 /// Compiles `prog` to a native object file's bytes. Runs kolom-sema's
@@ -4034,22 +5046,39 @@ pub fn emit(prog: &Program) -> Result<Vec<u8>, String> {
 pub fn emit_for(prog: &Program, target: crate::link::Target) -> Result<Vec<u8>, String> {
     let diags = kolom_sema::analyze(prog);
     if !diags.is_empty() {
-        let msgs: Vec<String> = diags.iter().map(|d| format!("{}:{}: {}", d.line, d.col, d.message)).collect();
+        let msgs: Vec<String> = diags
+            .iter()
+            .map(|d| format!("{}:{}: {}", d.line, d.col, d.message))
+            .collect();
         return Err(format!("সিমান্টিক ত্রুটি:\n{}", msgs.join("\n")));
     }
     if let Some(decl) = prog.enums.iter().find(|decl| !decl.type_params.is_empty()) {
-        return Err(format!("নেটিভ কোডজেনে generic enum '{}' এখনো সমর্থিত নয়", decl.name.name));
+        return Err(format!(
+            "নেটিভ কোডজেনে generic enum '{}' এখনো সমর্থিত নয়",
+            decl.name.name
+        ));
     }
 
     let mut flag_builder = settings::builder();
-    flag_builder.set("is_pic", "false").map_err(|e| e.to_string())?;
+    flag_builder
+        .set("is_pic", "false")
+        .map_err(|e| e.to_string())?;
     // Cranelift defaults to `none`, which disables essentially all
     // optimization — measured ~2x slower on compute-bound Kolom code.
     // `কলম বিল্ড` produces release artifacts, so optimize by default.
-    flag_builder.set("opt_level", "speed").map_err(|e| e.to_string())?;
+    flag_builder
+        .set("opt_level", "speed")
+        .map_err(|e| e.to_string())?;
     let isa_builder = crate::link::isa_builder(target)?;
-    let isa = isa_builder.finish(settings::Flags::new(flag_builder)).map_err(|e| e.to_string())?;
-    let obj_builder = ObjectBuilder::new(isa, "kolom_module", cranelift_module::default_libcall_names()).map_err(|e| e.to_string())?;
+    let isa = isa_builder
+        .finish(settings::Flags::new(flag_builder))
+        .map_err(|e| e.to_string())?;
+    let obj_builder = ObjectBuilder::new(
+        isa,
+        "kolom_module",
+        cranelift_module::default_libcall_names(),
+    )
+    .map_err(|e| e.to_string())?;
     let mut module = ObjectModule::new(obj_builder);
     let ptr_ty = module.target_config().pointer_type();
     let i64t = types::I64;
@@ -4067,14 +5096,25 @@ pub fn emit_for(prog: &Program, target: crate::link::Target) -> Result<Vec<u8>, 
     let arr_len = declare_import(&mut module, "kl_arr_len", &[ptr_ty], &[i64t])?;
     let arr_get_ptr = declare_import(&mut module, "kl_arr_get_ptr", &[ptr_ty, i64t], &[ptr_ty])?;
     let arr_push = declare_import(&mut module, "kl_arr_push", &[ptr_ty, ptr_ty], &[])?;
-    let arr_push_grow = declare_import(&mut module, "kl_arr_push_grow", &[ptr_ty, ptr_ty], &[ptr_ty])?;
+    let arr_push_grow = declare_import(
+        &mut module,
+        "kl_arr_push_grow",
+        &[ptr_ty, ptr_ty],
+        &[ptr_ty],
+    )?;
     let arr_concat = declare_import(&mut module, "kl_arr_concat", &[ptr_ty, ptr_ty], &[ptr_ty])?;
     let arr_decref = declare_import(&mut module, "kl_arr_decref", &[ptr_ty], &[])?;
     let shared_new = declare_import(&mut module, "kl_shared_new", &[i64t, ptr_ty], &[ptr_ty])?;
-    let shared_payload_ptr = declare_import(&mut module, "kl_shared_payload_ptr", &[ptr_ty], &[ptr_ty])?;
+    let shared_payload_ptr =
+        declare_import(&mut module, "kl_shared_payload_ptr", &[ptr_ty], &[ptr_ty])?;
     let shared_decref = declare_import(&mut module, "kl_shared_decref", &[ptr_ty], &[])?;
     let struct_new = declare_import(&mut module, "kl_struct_new", &[i64t], &[ptr_ty])?;
-    let struct_decref = declare_import(&mut module, "kl_struct_decref", &[ptr_ty, i64t, ptr_ty], &[])?;
+    let struct_decref = declare_import(
+        &mut module,
+        "kl_struct_decref",
+        &[ptr_ty, i64t, ptr_ty],
+        &[],
+    )?;
 
     let f64t = types::F64;
     let i8t = types::I8;
@@ -4318,7 +5358,11 @@ pub fn emit_for(prog: &Program, target: crate::link::Target) -> Result<Vec<u8>, 
         rt.insert(*name, declare_import(&mut module, name, params, rets)?);
     }
 
-    let enum_names: HashSet<String> = prog.enums.iter().map(|decl| decl.name.name.clone()).collect();
+    let enum_names: HashSet<String> = prog
+        .enums
+        .iter()
+        .map(|decl| decl.name.name.clone())
+        .collect();
     let mut gen = Gen {
         module,
         ptr_ty,
@@ -4357,7 +5401,11 @@ pub fn emit_for(prog: &Program, target: crate::link::Target) -> Result<Vec<u8>, 
     };
 
     for sdecl in &prog.structs {
-        let fields: Vec<(String, Ty)> = sdecl.fields.iter().map(|(fid, fte)| (fid.name.clone(), gen.resolve_type(fte))).collect();
+        let fields: Vec<(String, Ty)> = sdecl
+            .fields
+            .iter()
+            .map(|(fid, fte)| (fid.name.clone(), gen.resolve_type(fte)))
+            .collect();
         let mut dsig = gen.module.make_signature();
         dsig.params.push(AbiParam::new(gen.ptr_ty));
         let drop_id = gen
@@ -4368,7 +5416,14 @@ pub fn emit_for(prog: &Program, target: crate::link::Target) -> Result<Vec<u8>, 
             .module
             .declare_function(&mangle_full_decref(&sdecl.name.name), Linkage::Local, &dsig)
             .map_err(|e| e.to_string())?;
-        gen.structs.insert(sdecl.name.name.clone(), StructLayout { fields, drop_id, full_decref_id });
+        gen.structs.insert(
+            sdecl.name.name.clone(),
+            StructLayout {
+                fields,
+                drop_id,
+                full_decref_id,
+            },
+        );
     }
 
     for edecl in &prog.enums {
@@ -4382,7 +5437,11 @@ pub fn emit_for(prog: &Program, target: crate::link::Target) -> Result<Vec<u8>, 
                 payload: payload.iter().map(|ty| gen.resolve_type(ty)).collect(),
             })
             .collect();
-        let max_payload = variants.iter().map(|variant| variant.payload.len()).max().unwrap_or(0);
+        let max_payload = variants
+            .iter()
+            .map(|variant| variant.payload.len())
+            .max()
+            .unwrap_or(0);
         let mut dsig = gen.module.make_signature();
         dsig.params.push(AbiParam::new(gen.ptr_ty));
         let drop_id = gen
@@ -4391,15 +5450,44 @@ pub fn emit_for(prog: &Program, target: crate::link::Target) -> Result<Vec<u8>, 
             .map_err(|e| e.to_string())?;
         let full_decref_id = gen
             .module
-            .declare_function(&mangle_enum_full_decref(&edecl.name.name), Linkage::Local, &dsig)
+            .declare_function(
+                &mangle_enum_full_decref(&edecl.name.name),
+                Linkage::Local,
+                &dsig,
+            )
             .map_err(|e| e.to_string())?;
-        gen.enums.insert(edecl.name.name.clone(), EnumLayout { variants, max_payload, drop_id, full_decref_id });
+        gen.enums.insert(
+            edecl.name.name.clone(),
+            EnumLayout {
+                variants,
+                max_payload,
+                drop_id,
+                full_decref_id,
+            },
+        );
     }
 
-    let field_types: Vec<Ty> = gen.structs.values().flat_map(|layout| layout.fields.iter().map(|(_, ty)| ty.clone())).collect();
-    for ty in &field_types { gen.ensure_type_layouts(ty)?; }
-    let enum_payload_types: Vec<Ty> = gen.enums.values().flat_map(|layout| layout.variants.iter().flat_map(|variant| variant.payload.clone())).collect();
-    for ty in &enum_payload_types { gen.ensure_type_layouts(ty)?; }
+    let field_types: Vec<Ty> = gen
+        .structs
+        .values()
+        .flat_map(|layout| layout.fields.iter().map(|(_, ty)| ty.clone()))
+        .collect();
+    for ty in &field_types {
+        gen.ensure_type_layouts(ty)?;
+    }
+    let enum_payload_types: Vec<Ty> = gen
+        .enums
+        .values()
+        .flat_map(|layout| {
+            layout
+                .variants
+                .iter()
+                .flat_map(|variant| variant.payload.clone())
+        })
+        .collect();
+    for ty in &enum_payload_types {
+        gen.ensure_type_layouts(ty)?;
+    }
 
     for c in &prog.consts {
         let ty = gen.resolve_type(&c.ty);
@@ -4408,12 +5496,20 @@ pub fn emit_for(prog: &Program, target: crate::link::Target) -> Result<Vec<u8>, 
             Ty::Shared(inner) => {
                 let data_id = gen
                     .module
-                    .declare_data(&format!("__kolom_shared_const_{}", c.name.name), Linkage::Local, true, false)
+                    .declare_data(
+                        &format!("__kolom_shared_const_{}", c.name.name),
+                        Linkage::Local,
+                        true,
+                        false,
+                    )
                     .map_err(|e| e.to_string())?;
                 let mut desc = DataDescription::new();
                 desc.define_zeroinit(8);
-                gen.module.define_data(data_id, &desc).map_err(|e| e.to_string())?;
-                gen.shared_consts.insert(c.name.name.clone(), (data_id, *inner, c.init.clone()));
+                gen.module
+                    .define_data(data_id, &desc)
+                    .map_err(|e| e.to_string())?;
+                gen.shared_consts
+                    .insert(c.name.name.clone(), (data_id, *inner, c.init.clone()));
                 gen.shared_const_order.push(c.name.name.clone());
             }
             _ => {
@@ -4425,13 +5521,16 @@ pub fn emit_for(prog: &Program, target: crate::link::Target) -> Result<Vec<u8>, 
     for f in &prog.funcs {
         let params: Vec<Ty> = f.params.iter().map(|p| gen.resolve_type(&p.ty)).collect();
         let ret = gen.resolve_type(&f.ret);
-        for ty in params.iter().chain(std::iter::once(&ret)) { gen.ensure_type_layouts(ty)?; }
+        for ty in params.iter().chain(std::iter::once(&ret)) {
+            gen.ensure_type_layouts(ty)?;
+        }
         let sig = gen.make_signature(&params, &ret)?;
         let id = gen
             .module
             .declare_function(&mangle(&f.name.name), Linkage::Local, &sig)
             .map_err(|e| e.to_string())?;
-        gen.funcs.insert(f.name.name.clone(), FuncInfo { id, params, ret });
+        gen.funcs
+            .insert(f.name.name.clone(), FuncInfo { id, params, ret });
     }
 
     // এক্সটার্ন ফাংশন — declared as a Cranelift *import* (the symbol is
@@ -4447,19 +5546,25 @@ pub fn emit_for(prog: &Program, target: crate::link::Target) -> Result<Vec<u8>, 
         for ef in &eb.funcs {
             let params: Vec<Ty> = ef.params.iter().map(|p| gen.resolve_type(&p.ty)).collect();
             let ret = gen.resolve_type(&ef.ret);
-            for ty in params.iter().chain(std::iter::once(&ret)) { gen.ensure_type_layouts(ty)?; }
+            for ty in params.iter().chain(std::iter::once(&ret)) {
+                gen.ensure_type_layouts(ty)?;
+            }
             let sig = gen.make_signature(&params, &ret)?;
             let id = gen
                 .module
                 .declare_function(&ef.name.name, Linkage::Import, &sig)
                 .map_err(|e| e.to_string())?;
-            gen.funcs.insert(ef.name.name.clone(), FuncInfo { id, params, ret });
+            gen.funcs
+                .insert(ef.name.name.clone(), FuncInfo { id, params, ret });
         }
     }
 
     let mut main_sig = gen.module.make_signature();
     main_sig.returns.push(AbiParam::new(types::I32));
-    let main_id = gen.module.declare_function("main", Linkage::Export, &main_sig).map_err(|e| e.to_string())?;
+    let main_id = gen
+        .module
+        .declare_function("main", Linkage::Export, &main_sig)
+        .map_err(|e| e.to_string())?;
 
     for f in &prog.funcs {
         gen.lower_func(&f.name.name, &f.params, &f.body)?;
@@ -4477,7 +5582,10 @@ pub fn emit_for(prog: &Program, target: crate::link::Target) -> Result<Vec<u8>, 
     let build_ui = match display {
         Some(blk) => {
             let sig = gen.module.make_signature();
-            let id = gen.module.declare_function("kl_build_ui", Linkage::Local, &sig).map_err(|e| e.to_string())?;
+            let id = gen
+                .module
+                .declare_function("kl_build_ui", Linkage::Local, &sig)
+                .map_err(|e| e.to_string())?;
             gen.generate_build_ui(id, blk)?;
             Some(id)
         }

@@ -104,7 +104,10 @@ fn network_module_interpreted() {
         "কলম চালাও failed:\n{}",
         String::from_utf8_lossy(&out.stderr)
     );
-    assert_eq!(String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"), EXPECTED);
+    assert_eq!(
+        String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"),
+        EXPECTED
+    );
 }
 
 #[test]
@@ -132,7 +135,9 @@ fn network_module_native() {
     );
     let exe = String::from_utf8_lossy(&build.stdout).trim().to_string();
 
-    let run = Command::new(&exe).output().expect("failed to run produced exe");
+    let run = Command::new(&exe)
+        .output()
+        .expect("failed to run produced exe");
     let _ = server.join();
 
     assert!(
@@ -141,5 +146,8 @@ fn network_module_native() {
         run.status.code(),
         String::from_utf8_lossy(&run.stderr)
     );
-    assert_eq!(String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"), EXPECTED);
+    assert_eq!(
+        String::from_utf8_lossy(&run.stdout).replace("\r\n", "\n"),
+        EXPECTED
+    );
 }

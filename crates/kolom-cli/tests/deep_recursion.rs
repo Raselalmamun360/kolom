@@ -22,7 +22,9 @@ fn kolom_exe() -> PathBuf {
 // (the default), and a shared path would race two `main.ক` writes against
 // each other.
 fn run_src(name: &str, src: &str) -> std::process::Output {
-    let dir = std::env::temp_dir().join("kolom-deep-recursion-test").join(name);
+    let dir = std::env::temp_dir()
+        .join("kolom-deep-recursion-test")
+        .join(name);
     let _ = std::fs::create_dir_all(&dir);
     let path = dir.join("main.ক");
     std::fs::write(&path, src).unwrap();

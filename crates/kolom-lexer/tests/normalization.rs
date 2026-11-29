@@ -91,14 +91,29 @@ fn precomposed_widget_name_normalizes_to_the_same_identifier() {
 fn precomposed_source_lexes_identically() {
     let decomposed = "ধরি ক : শেয়ার সংখ্যা = শেয়ার_করো(১০)";
     let precomposed = precompose(decomposed);
-    assert_ne!(precomposed, decomposed, "the two spellings should differ in bytes");
+    assert_ne!(
+        precomposed, decomposed,
+        "the two spellings should differ in bytes"
+    );
 
     let (a, ea) = lex(decomposed);
     let (b, eb) = lex(&precomposed);
-    assert!(ea.is_empty() && eb.is_empty(), "lex errors: {ea:?} / {eb:?}");
+    assert!(
+        ea.is_empty() && eb.is_empty(),
+        "lex errors: {ea:?} / {eb:?}"
+    );
 
-    let kinds = |ts: &[kolom_lexer::Token]| format!("{:?}", ts.iter().map(|t| t.kind.clone()).collect::<Vec<_>>());
-    assert_eq!(kinds(&a), kinds(&b), "token streams differ between spellings");
+    let kinds = |ts: &[kolom_lexer::Token]| {
+        format!(
+            "{:?}",
+            ts.iter().map(|t| t.kind.clone()).collect::<Vec<_>>()
+        )
+    };
+    assert_eq!(
+        kinds(&a),
+        kinds(&b),
+        "token streams differ between spellings"
+    );
 }
 
 /// Identifiers are names to be matched, so they normalize. String literals are

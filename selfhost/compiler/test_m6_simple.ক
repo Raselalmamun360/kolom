@@ -1,0 +1,12 @@
+// M6 Simple Test: Verify extern declarations are accepted
+ইম্পোর্ট লেখা
+
+এক্সটার্ন "C" {
+    ফাংশন kl_codegen_compile(লেখা source) -> লেখা
+    ফাংশন kl_free_c_string(লেখা s) -> ফাঁকা
+    ফাংশন kl_print_text(লেখা s) -> ফাঁকা
+}
+
+অ্যাপ {
+    kl_print_text("M6 extern declarations accepted!")
+}

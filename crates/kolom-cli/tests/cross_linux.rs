@@ -19,14 +19,21 @@ fn kolom_exe() -> PathBuf {
 }
 
 fn fixture_dir(name: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("golden").join(name)
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("golden")
+        .join(name)
 }
 
 /// True when the GNU-target runtime needed for cross-linking is present.
 fn linux_runtime_available() -> bool {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
     ["release", "debug"].iter().any(|p| {
-        repo.join("target").join("x86_64-unknown-linux-musl").join(p).join("libkolom_runtime.a").exists()
+        repo.join("target")
+            .join("x86_64-unknown-linux-musl")
+            .join(p)
+            .join("libkolom_runtime.a")
+            .exists()
     })
 }
 
@@ -45,7 +52,11 @@ fn build_for_linux(fixture: &str) -> PathBuf {
         String::from_utf8_lossy(&out.stderr)
     );
     let p = PathBuf::from(String::from_utf8_lossy(&out.stdout).trim().to_string());
-    assert!(p.exists(), "{fixture}: reported binary does not exist: {}", p.display());
+    assert!(
+        p.exists(),
+        "{fixture}: reported binary does not exist: {}",
+        p.display()
+    );
     p
 }
 
@@ -60,10 +71,16 @@ fn assert_static_elf(fixture: &str, bin: &Path) {
     // e_type == ET_EXEC (2) means a non-PIE, statically linked executable;
     // ET_DYN (3) would indicate a dynamically linked / PIE build.
     let e_type = u16::from_le_bytes([bytes[16], bytes[17]]);
-    assert_eq!(e_type, 2, "{fixture}: expected ET_EXEC (static), got e_type={e_type}");
+    assert_eq!(
+        e_type, 2,
+        "{fixture}: expected ET_EXEC (static), got e_type={e_type}"
+    );
     // e_machine == EM_X86_64 (62)
     let e_machine = u16::from_le_bytes([bytes[18], bytes[19]]);
-    assert_eq!(e_machine, 62, "{fixture}: expected x86-64, got e_machine={e_machine}");
+    assert_eq!(
+        e_machine, 62,
+        "{fixture}: expected x86-64, got e_machine={e_machine}"
+    );
 }
 
 /// Runs `bin` in a Linux environment, or returns None if none is available.
@@ -106,7 +123,9 @@ fn check(fixture: &str) {
     assert_static_elf(fixture, &bin);
 
     let Some(got) = run_on_linux(fixture, &bin) else {
-        eprintln!("skip {fixture} (execution only): no Linux environment available; ELF was verified");
+        eprintln!(
+            "skip {fixture} (execution only): no Linux environment available; ELF was verified"
+        );
         return;
     };
     let expected = std::fs::read_to_string(fixture_dir(fixture).join("expected.txt"))

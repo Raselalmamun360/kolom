@@ -51,20 +51,42 @@ pub fn resolve_user_modules(
         .imports
         .iter()
         .filter(|i| !kolom_sema::STDLIB_MODULES.contains(&i.name.as_str()))
-        .map(|i| QueueItem { mod_name: i.name.clone(), base_dir: main_file_dir.to_path_buf(), namespace: None })
+        .map(|i| QueueItem {
+            mod_name: i.name.clone(),
+            base_dir: main_file_dir.to_path_buf(),
+            namespace: None,
+        })
         .collect();
 
-    while let Some(QueueItem { mod_name, base_dir, namespace }) = queue.pop() {
+    while let Some(QueueItem {
+        mod_name,
+        base_dir,
+        namespace,
+    }) = queue.pop()
+    {
         // A package always claims its name globally (fetched flat into
         // `কলম_প্যাকেজ/<নাম>/`, never nested per-dependent) — checked before
         // the sibling-file fallback so a package can never be shadowed by a
         // same-named file sitting next to the importer.
-        let as_package = packages_root.join(&mod_name).join(format!("{}.ক", mod_name));
-        let (mod_path, effective_namespace, child_base_dir, child_namespace) = if as_package.exists() {
-            (as_package, Some(mod_name.clone()), packages_root.join(&mod_name), Some(mod_name.clone()))
-        } else {
-            (base_dir.join(format!("{}.ক", mod_name)), namespace.clone(), base_dir.clone(), namespace.clone())
-        };
+        let as_package = packages_root
+            .join(&mod_name)
+            .join(format!("{}.ক", mod_name));
+        let (mod_path, effective_namespace, child_base_dir, child_namespace) =
+            if as_package.exists() {
+                (
+                    as_package,
+                    Some(mod_name.clone()),
+                    packages_root.join(&mod_name),
+                    Some(mod_name.clone()),
+                )
+            } else {
+                (
+                    base_dir.join(format!("{}.ক", mod_name)),
+                    namespace.clone(),
+                    base_dir.clone(),
+                    namespace.clone(),
+                )
+            };
 
         let dedup_key = mod_path.to_string_lossy().into_owned();
         if !resolved.insert(dedup_key) {
@@ -103,10 +125,7 @@ pub fn resolve_user_modules(
             ));
         }
         if sub_prog.app.is_some() {
-            return Err(format!(
-                "মডিউল '{}'-এ 'অ্যাপ' ডিক্লারেশন থাকতে পারে না",
-                mod_name
-            ));
+            return Err(format!("মডিউল '{}'-এ 'অ্যাপ' ডিক্লারেশন থাকতে পারে না", mod_name));
         }
         for imp in &sub_prog.imports {
             if kolom_sema::STDLIB_MODULES.contains(&imp.name.as_str()) {

@@ -100,7 +100,11 @@ impl Target {
 
     /// The platform this build of kolom runs on, used when no target is given.
     pub fn host() -> Target {
-        if cfg!(windows) { Target::WindowsGnu } else { Target::LinuxMusl }
+        if cfg!(windows) {
+            Target::WindowsGnu
+        } else {
+            Target::LinuxMusl
+        }
     }
 
     pub fn exe_suffix(self) -> &'static str {
@@ -135,9 +139,12 @@ fn err<T>(msg: impl Into<String>) -> Result<T, LinkError> {
 /// triple rather than the host's, so object files carry the ABI the linker
 /// below expects, regardless of which toolchain built `kolom` itself.
 pub fn isa_builder(target: Target) -> Result<cranelift_codegen::isa::Builder, String> {
-    let triple: target_lexicon::Triple =
-        target.triple().parse().map_err(|e| format!("অবৈধ টার্গেট ট্রিপল: {:?}", e))?;
-    cranelift_codegen::isa::lookup(triple).map_err(|e| format!("Cranelift টার্গেট সমর্থন করে না: {}", e))
+    let triple: target_lexicon::Triple = target
+        .triple()
+        .parse()
+        .map_err(|e| format!("অবৈধ টার্গেট ট্রিপল: {:?}", e))?;
+    cranelift_codegen::isa::lookup(triple)
+        .map_err(|e| format!("Cranelift টার্গেট সমর্থন করে না: {}", e))
 }
 
 /// Expands one path pattern segment-by-segment; `"*"` matches any entry.
@@ -148,7 +155,9 @@ fn glob(base: &Path, segments: &[&str]) -> Vec<PathBuf> {
     for seg in segments {
         let mut next = Vec::new();
         for dir in &current {
-            let Ok(entries) = std::fs::read_dir(dir) else { continue };
+            let Ok(entries) = std::fs::read_dir(dir) else {
+                continue;
+            };
             for entry in entries.flatten() {
                 let name = entry.file_name();
                 let name = name.to_string_lossy();
@@ -319,12 +328,20 @@ pub fn find_linker() -> Option<PathBuf> {
             return Some(p);
         }
     }
-    let out = Command::new("rustc").arg("--print").arg("sysroot").output().ok()?;
+    let out = Command::new("rustc")
+        .arg("--print")
+        .arg("sysroot")
+        .output()
+        .ok()?;
     let rust_sysroot = String::from_utf8(out.stdout).ok()?.trim().to_string();
     if rust_sysroot.is_empty() {
         return None;
     }
-    glob(Path::new(&rust_sysroot), &["lib", "rustlib", "*", "bin", RUST_LLD_NAME]).pop()
+    glob(
+        Path::new(&rust_sysroot),
+        &["lib", "rustlib", "*", "bin", RUST_LLD_NAME],
+    )
+    .pop()
 }
 
 /// Directories holding the target's CRT startup objects and libraries.
@@ -387,7 +404,10 @@ fn find_android_builtins(ndk: &Path) -> Option<PathBuf> {
     let prebuilt = android_ndk_prebuilt(ndk)?;
     let versions = glob(&prebuilt.join("lib").join("clang"), &["*"]);
     for v in versions {
-        let p = v.join("lib").join("linux").join("libclang_rt.builtins-aarch64-android.a");
+        let p = v
+            .join("lib")
+            .join("linux")
+            .join("libclang_rt.builtins-aarch64-android.a");
         if p.exists() {
             return Some(p);
         }
@@ -403,7 +423,11 @@ fn find_android_libunwind(ndk: &Path) -> Option<PathBuf> {
     let prebuilt = android_ndk_prebuilt(ndk)?;
     let versions = glob(&prebuilt.join("lib").join("clang"), &["*"]);
     for v in versions {
-        let p = v.join("lib").join("linux").join("aarch64").join("libunwind.a");
+        let p = v
+            .join("lib")
+            .join("linux")
+            .join("aarch64")
+            .join("libunwind.a");
         if p.exists() {
             return Some(p);
         }
@@ -451,7 +475,11 @@ fn android_ndk_prebuilt(ndk: &Path) -> Option<PathBuf> {
     } else {
         "linux-x86_64"
     };
-    let p = ndk.join("toolchains").join("llvm").join("prebuilt").join(host_tag);
+    let p = ndk
+        .join("toolchains")
+        .join("llvm")
+        .join("prebuilt")
+        .join(host_tag);
     p.is_dir().then_some(p)
 }
 
@@ -461,9 +489,17 @@ fn android_ndk_prebuilt(ndk: &Path) -> Option<PathBuf> {
 /// which *are* versioned per level) — both are needed on the linker's
 /// search path.
 fn find_android_lib_dirs(target: Target) -> Vec<PathBuf> {
-    let Some(ndk) = find_android_ndk() else { return Vec::new() };
-    let Some(prebuilt) = android_ndk_prebuilt(&ndk) else { return Vec::new() };
-    let base = prebuilt.join("sysroot").join("usr").join("lib").join(target.triple());
+    let Some(ndk) = find_android_ndk() else {
+        return Vec::new();
+    };
+    let Some(prebuilt) = android_ndk_prebuilt(&ndk) else {
+        return Vec::new();
+    };
+    let base = prebuilt
+        .join("sysroot")
+        .join("usr")
+        .join("lib")
+        .join(target.triple());
     let versioned = base.join(ANDROID_API_LEVEL.to_string());
     if !base.is_dir() || !versioned.is_dir() {
         return Vec::new();
@@ -474,13 +510,21 @@ fn find_android_lib_dirs(target: Target) -> Vec<PathBuf> {
 /// `<rustc sysroot>/lib/rustlib/<triple>/lib/self-contained` — where Rust
 /// keeps musl's `crt1.o`/`crti.o`/`crtn.o`/`libc.a`.
 pub fn rust_self_contained_dir(target: Target) -> Option<PathBuf> {
-    let out = Command::new("rustc").arg("--print").arg("sysroot").output().ok()?;
+    let out = Command::new("rustc")
+        .arg("--print")
+        .arg("sysroot")
+        .output()
+        .ok()?;
     let root = String::from_utf8(out.stdout).ok()?.trim().to_string();
     if root.is_empty() {
         return None;
     }
     let p = Path::new(&root)
-        .join("lib").join("rustlib").join(target.triple()).join("lib").join("self-contained");
+        .join("lib")
+        .join("rustlib")
+        .join(target.triple())
+        .join("lib")
+        .join("self-contained");
     p.is_dir().then_some(p)
 }
 
@@ -508,7 +552,12 @@ fn find_mingw_lib_dirs() -> Vec<PathBuf> {
         let libdir = root.join("x86_64-w64-mingw32").join("lib");
         if libdir.is_dir() {
             dirs.push(libdir);
-            if let Some(g) = glob(&root.join("lib").join("gcc").join("x86_64-w64-mingw32"), &["*"]).pop() {
+            if let Some(g) = glob(
+                &root.join("lib").join("gcc").join("x86_64-w64-mingw32"),
+                &["*"],
+            )
+            .pop()
+            {
                 dirs.push(g);
             }
             break;
@@ -520,22 +569,36 @@ fn find_mingw_lib_dirs() -> Vec<PathBuf> {
 /// Windows system libraries, in GNU link order. The UI engine needs
 /// gdi32/user32; the rest back Rust's `std`.
 const WINDOWS_LIBS: &[&str] = &[
-    "-lmingw32", "-lgcc", "-lgcc_eh", "-lmoldname", "-lmingwex", "-lucrt",
-    "-lkernel32", "-luser32", "-lgdi32", "-ladvapi32", "-lshell32",
-    "-luserenv", "-lws2_32", "-lbcrypt", "-lntdll", "-lsynchronization",
-    "-lole32", "-loleaut32",
+    "-lmingw32",
+    "-lgcc",
+    "-lgcc_eh",
+    "-lmoldname",
+    "-lmingwex",
+    "-lucrt",
+    "-lkernel32",
+    "-luser32",
+    "-lgdi32",
+    "-ladvapi32",
+    "-lshell32",
+    "-luserenv",
+    "-lws2_32",
+    "-lbcrypt",
+    "-lntdll",
+    "-lsynchronization",
+    "-lole32",
+    "-loleaut32",
 ];
 
 /// Links `obj_path` into `exe_path` for `target`.
-pub fn link_executable_for(target: Target, obj_path: &Path, exe_path: &Path) -> Result<(), LinkError> {
+pub fn link_executable_for(
+    target: Target,
+    obj_path: &Path,
+    exe_path: &Path,
+) -> Result<(), LinkError> {
     let linker = if target == Target::AndroidArm64 {
         match find_android_linker() {
             Some(l) => l,
-            None => {
-                return err(
-                    "NDK-এর 'ld.lld' পাওয়া যায়নি — ANDROID_NDK_HOME ঠিক আছে কিনা দেখো",
-                )
-            }
+            None => return err("NDK-এর 'ld.lld' পাওয়া যায়নি — ANDROID_NDK_HOME ঠিক আছে কিনা দেখো"),
         }
     } else {
         match find_linker() {
@@ -553,7 +616,8 @@ pub fn link_executable_for(target: Target, obj_path: &Path, exe_path: &Path) -> 
             return err(format!(
                 "'{}' টার্গেটের কলম রানটাইম পাওয়া যায়নি — বিল্ড করো:
                      cargo build --release -p kolom-runtime --target {}",
-                target.triple(), target.triple()
+                target.triple(),
+                target.triple()
             ))
         }
     };
@@ -589,7 +653,10 @@ pub fn link_executable_for(target: Target, obj_path: &Path, exe_path: &Path) -> 
                 Some(p) => p,
                 None => return err("MinGW-এর 'crt2.o' পাওয়া যায়নি — sysroot/lib অসম্পূর্ণ"),
             };
-            cmd.arg("-m").arg("i386pep").arg("--subsystem").arg("console");
+            cmd.arg("-m")
+                .arg("i386pep")
+                .arg("--subsystem")
+                .arg("console");
             // PE's default stack reserve (~1MB, whatever this lld build's
             // built-in default is) overflows a plain recursive Kolom
             // function at only ~15,000-25,000 frames deep — confirmed by
@@ -644,9 +711,14 @@ pub fn link_executable_for(target: Target, obj_path: &Path, exe_path: &Path) -> 
             // version to be compatible with.
             let crtbegin = match find_obj("crtbegin_static.o") {
                 Some(p) => p,
-                None => return err("NDK-এর 'crtbegin_static.o' পাওয়া যায়নি — sysroot অসম্পূর্ণ বা ANDROID_NDK_HOME ভুল"),
+                None => return err(
+                    "NDK-এর 'crtbegin_static.o' পাওয়া যায়নি — sysroot অসম্পূর্ণ বা ANDROID_NDK_HOME ভুল",
+                ),
             };
-            cmd.arg("-m").arg("aarch64linux").arg("-static").arg("--strip-debug");
+            cmd.arg("-m")
+                .arg("aarch64linux")
+                .arg("-static")
+                .arg("--strip-debug");
             cmd.arg(&crtbegin);
             cmd.arg(obj_path).arg(&runtime);
             cmd.arg("-lc").arg("-lm").arg("-ldl");

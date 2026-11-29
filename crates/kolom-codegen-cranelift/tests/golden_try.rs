@@ -42,9 +42,15 @@ fn golden_35_try_nested() {
 fn uncaught_error_still_aborts() {
     let src = "অ্যাপ {\n    ধরি ক = ১০ / ০\n    লেখো(লেখায়(ক))\n}\n";
     let built = build("uncaught_div_zero", src);
-    let out = Command::new(&built.exe).output().expect("failed to run produced exe");
+    let out = Command::new(&built.exe)
+        .output()
+        .expect("failed to run produced exe");
 
-    assert!(!out.status.success(), "expected a nonzero exit, got {:?}", out.status.code());
+    assert!(
+        !out.status.success(),
+        "expected a nonzero exit, got {:?}",
+        out.status.code()
+    );
     let stderr = String::from_utf8_lossy(&out.stderr);
     assert!(
         stderr.contains("শূন্য দিয়ে ভাগ করা যাবে না"),
@@ -64,9 +70,15 @@ fn uncaught_error_still_aborts() {
 fn depth_is_restored_after_a_block_succeeds() {
     let src = "অ্যাপ {\n    চেষ্টা {\n        লেখো(\"ঠিক আছে\")\n    } ধরো(ত) {\n        লেখো(\"ধরা\")\n    }\n    ধরি ক = ১ / ০\n    লেখো(লেখায়(ক))\n}\n";
     let built = build("depth_restored", src);
-    let out = Command::new(&built.exe).output().expect("failed to run produced exe");
+    let out = Command::new(&built.exe)
+        .output()
+        .expect("failed to run produced exe");
 
-    assert!(!out.status.success(), "expected a nonzero exit, got {:?}", out.status.code());
+    assert!(
+        !out.status.success(),
+        "expected a nonzero exit, got {:?}",
+        out.status.code()
+    );
     assert_eq!(
         String::from_utf8_lossy(&out.stdout).replace("\r\n", "\n"),
         "ঠিক আছে\n",

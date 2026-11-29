@@ -66,19 +66,25 @@ fn ty(out: &mut String, value: &TypeExpr) {
         }
         TypeExpr::Func(params, ret) => {
             begin(out, "type_func", None);
-            for param in params { ty(out, param); }
+            for param in params {
+                ty(out, param);
+            }
             ty(out, ret);
             end(out, "type_func");
         }
         TypeExpr::Generic(id, args) => {
             begin(out, "type_generic", Some(id.pos));
             ident(out, id);
-            for arg in args { ty(out, arg); }
+            for arg in args {
+                ty(out, arg);
+            }
             end(out, "type_generic");
         }
         TypeExpr::Tuple(items) => {
             begin(out, "type_tuple", None);
-            for item in items { ty(out, item); }
+            for item in items {
+                ty(out, item);
+            }
             end(out, "type_tuple");
         }
         TypeExpr::Qualified(module, name) => {
@@ -92,7 +98,9 @@ fn ty(out: &mut String, value: &TypeExpr) {
 
 fn block(out: &mut String, value: &Block) {
     begin(out, "block", None);
-    for item in &value.stmts { stmt(out, item); }
+    for item in &value.stmts {
+        stmt(out, item);
+    }
     end(out, "block");
 }
 
@@ -106,7 +114,9 @@ fn lit(out: &mut String, value: &Lit) {
         Lit::Null => record(out, "lit_null", None, ""),
         Lit::Array(items) => {
             begin(out, "lit_array", None);
-            for item in items { expr(out, item); }
+            for item in items {
+                expr(out, item);
+            }
             end(out, "lit_array");
         }
     }
@@ -116,7 +126,9 @@ fn suffix(out: &mut String, value: &Suffix) {
     match value {
         Suffix::Call(args, pos) => {
             begin(out, "suffix_call", Some(*pos));
-            for arg in args { expr(out, arg); }
+            for arg in args {
+                expr(out, arg);
+            }
             end(out, "suffix_call");
         }
         Suffix::Index(index, pos) => {
@@ -138,22 +150,105 @@ fn suffix(out: &mut String, value: &Suffix) {
 }
 
 fn op_name(value: BinOp) -> &'static str {
-    match value { BinOp::Add => "add", BinOp::Sub => "sub", BinOp::Mul => "mul", BinOp::Div => "div", BinOp::Mod => "mod", BinOp::Eq => "eq", BinOp::Neq => "neq", BinOp::Lt => "lt", BinOp::Gt => "gt", BinOp::Le => "le", BinOp::Ge => "ge", BinOp::And => "and", BinOp::Or => "or" }
+    match value {
+        BinOp::Add => "add",
+        BinOp::Sub => "sub",
+        BinOp::Mul => "mul",
+        BinOp::Div => "div",
+        BinOp::Mod => "mod",
+        BinOp::Eq => "eq",
+        BinOp::Neq => "neq",
+        BinOp::Lt => "lt",
+        BinOp::Gt => "gt",
+        BinOp::Le => "le",
+        BinOp::Ge => "ge",
+        BinOp::And => "and",
+        BinOp::Or => "or",
+    }
 }
 
 fn expr(out: &mut String, value: &Expr) {
     match &value.kind {
-        ExprKind::Lit(literal) => { begin(out, "expr_lit", Some(value.pos)); lit(out, literal); end(out, "expr_lit"); }
-        ExprKind::Ident(id) => { begin(out, "expr_ident", Some(value.pos)); ident(out, id); end(out, "expr_ident"); }
-        ExprKind::Qualified { module, name } => { begin(out, "expr_qualified", Some(value.pos)); ident(out, module); ident(out, name); end(out, "expr_qualified"); }
-        ExprKind::Unary(op, inner) => { begin(out, "expr_unary", Some(value.pos)); record(out, "operator", Some(value.pos), if matches!(op, UnaryOp::Neg) { "neg" } else { "not" }); expr(out, inner); end(out, "expr_unary"); }
-        ExprKind::Postfix(inner, suffixes) => { begin(out, "expr_postfix", Some(value.pos)); expr(out, inner); for item in suffixes { suffix(out, item); } end(out, "expr_postfix"); }
-        ExprKind::Binary(op, left, right) => { begin(out, "expr_binary", Some(value.pos)); record(out, "operator", Some(value.pos), op_name(*op)); expr(out, left); expr(out, right); end(out, "expr_binary"); }
-        ExprKind::Assign(target, rhs) => { begin(out, "expr_assign", Some(value.pos)); lvalue(out, target); expr(out, rhs); end(out, "expr_assign"); }
-        ExprKind::FieldAssign(base, field, rhs) => { begin(out, "expr_field_assign", Some(value.pos)); ident(out, base); ident(out, field); expr(out, rhs); end(out, "expr_field_assign"); }
-        ExprKind::Match(value) => { begin(out, "expr_match", Some(value.pos)); expr(out, &value.scrutinee); for arm in &value.arms { pattern(out, &arm.pattern); expr(out, &arm.body); } end(out, "expr_match"); }
-        ExprKind::Tuple(items) => { begin(out, "expr_tuple", Some(value.pos)); for item in items { expr(out, item); } end(out, "expr_tuple"); }
-        ExprKind::Nested(b) => { begin(out, "expr_nested", Some(value.pos)); block(out, b); end(out, "expr_nested"); }
+        ExprKind::Lit(literal) => {
+            begin(out, "expr_lit", Some(value.pos));
+            lit(out, literal);
+            end(out, "expr_lit");
+        }
+        ExprKind::Ident(id) => {
+            begin(out, "expr_ident", Some(value.pos));
+            ident(out, id);
+            end(out, "expr_ident");
+        }
+        ExprKind::Qualified { module, name } => {
+            begin(out, "expr_qualified", Some(value.pos));
+            ident(out, module);
+            ident(out, name);
+            end(out, "expr_qualified");
+        }
+        ExprKind::Unary(op, inner) => {
+            begin(out, "expr_unary", Some(value.pos));
+            record(
+                out,
+                "operator",
+                Some(value.pos),
+                if matches!(op, UnaryOp::Neg) {
+                    "neg"
+                } else {
+                    "not"
+                },
+            );
+            expr(out, inner);
+            end(out, "expr_unary");
+        }
+        ExprKind::Postfix(inner, suffixes) => {
+            begin(out, "expr_postfix", Some(value.pos));
+            expr(out, inner);
+            for item in suffixes {
+                suffix(out, item);
+            }
+            end(out, "expr_postfix");
+        }
+        ExprKind::Binary(op, left, right) => {
+            begin(out, "expr_binary", Some(value.pos));
+            record(out, "operator", Some(value.pos), op_name(*op));
+            expr(out, left);
+            expr(out, right);
+            end(out, "expr_binary");
+        }
+        ExprKind::Assign(target, rhs) => {
+            begin(out, "expr_assign", Some(value.pos));
+            lvalue(out, target);
+            expr(out, rhs);
+            end(out, "expr_assign");
+        }
+        ExprKind::FieldAssign(base, field, rhs) => {
+            begin(out, "expr_field_assign", Some(value.pos));
+            ident(out, base);
+            ident(out, field);
+            expr(out, rhs);
+            end(out, "expr_field_assign");
+        }
+        ExprKind::Match(value) => {
+            begin(out, "expr_match", Some(value.pos));
+            expr(out, &value.scrutinee);
+            for arm in &value.arms {
+                pattern(out, &arm.pattern);
+                expr(out, &arm.body);
+            }
+            end(out, "expr_match");
+        }
+        ExprKind::Tuple(items) => {
+            begin(out, "expr_tuple", Some(value.pos));
+            for item in items {
+                expr(out, item);
+            }
+            end(out, "expr_tuple");
+        }
+        ExprKind::Nested(b) => {
+            begin(out, "expr_nested", Some(value.pos));
+            block(out, b);
+            end(out, "expr_nested");
+        }
     }
 }
 
@@ -169,19 +264,30 @@ fn pattern(out: &mut String, value: &Pattern) {
         Pattern::Variant { name, binds, pos } => {
             begin(out, "pattern_variant", Some(*pos));
             ident(out, name);
-            for bind in binds { ident(out, bind); }
+            for bind in binds {
+                ident(out, bind);
+            }
             end(out, "pattern_variant");
         }
         Pattern::Tuple(items, pos) => {
             begin(out, "pattern_tuple", Some(*pos));
-            for item in items { pattern(out, item); }
+            for item in items {
+                pattern(out, item);
+            }
             end(out, "pattern_tuple");
         }
-        Pattern::Qualified { module, variant, binds, pos } => {
+        Pattern::Qualified {
+            module,
+            variant,
+            binds,
+            pos,
+        } => {
             begin(out, "pattern_qualified", Some(*pos));
             ident(out, module);
             ident(out, variant);
-            for bind in binds { ident(out, bind); }
+            for bind in binds {
+                ident(out, bind);
+            }
             end(out, "pattern_qualified");
         }
         Pattern::Literal(l, pos) => {
@@ -194,34 +300,185 @@ fn pattern(out: &mut String, value: &Pattern) {
 
 fn stmt(out: &mut String, value: &Stmt) {
     match value {
-        Stmt::Var(v) => { begin(out, "stmt_var", Some(v.name.pos)); ident(out, &v.name); if let Some(t) = &v.ty { ty(out, t); } expr(out, &v.init); end(out, "stmt_var"); }
-        Stmt::Const(v) => { begin(out, "stmt_const", Some(v.name.pos)); ident(out, &v.name); ty(out, &v.ty); expr(out, &v.init); end(out, "stmt_const"); }
-        Stmt::If(v) => { begin(out, "stmt_if", Some(v.pos)); expr(out, &v.cond); block(out, &v.then); if let Some(e) = &v.els { match e { ElseBranch::If(i) => stmt(out, &Stmt::If((**i).clone())), ElseBranch::Block(b) => block(out, b) } } end(out, "stmt_if"); }
-        Stmt::Loop(v) => { begin(out, "stmt_loop", Some(v.pos)); expr(out, &v.count); block(out, &v.body); end(out, "stmt_loop"); }
-        Stmt::While(v) => { begin(out, "stmt_while", Some(v.pos)); expr(out, &v.cond); block(out, &v.body); end(out, "stmt_while"); }
-        Stmt::ForEach(v) => { begin(out, "stmt_foreach", Some(v.pos)); pattern(out, &v.var); expr(out, &v.iter); block(out, &v.body); end(out, "stmt_foreach"); }
-        Stmt::Return(v) => { begin(out, "stmt_return", Some(v.pos)); if let Some(e) = &v.value { expr(out, e); } end(out, "stmt_return"); }
+        Stmt::Var(v) => {
+            begin(out, "stmt_var", Some(v.name.pos));
+            ident(out, &v.name);
+            if let Some(t) = &v.ty {
+                ty(out, t);
+            }
+            expr(out, &v.init);
+            end(out, "stmt_var");
+        }
+        Stmt::Const(v) => {
+            begin(out, "stmt_const", Some(v.name.pos));
+            ident(out, &v.name);
+            ty(out, &v.ty);
+            expr(out, &v.init);
+            end(out, "stmt_const");
+        }
+        Stmt::If(v) => {
+            begin(out, "stmt_if", Some(v.pos));
+            expr(out, &v.cond);
+            block(out, &v.then);
+            if let Some(e) = &v.els {
+                match e {
+                    ElseBranch::If(i) => stmt(out, &Stmt::If((**i).clone())),
+                    ElseBranch::Block(b) => block(out, b),
+                }
+            }
+            end(out, "stmt_if");
+        }
+        Stmt::Loop(v) => {
+            begin(out, "stmt_loop", Some(v.pos));
+            expr(out, &v.count);
+            block(out, &v.body);
+            end(out, "stmt_loop");
+        }
+        Stmt::While(v) => {
+            begin(out, "stmt_while", Some(v.pos));
+            expr(out, &v.cond);
+            block(out, &v.body);
+            end(out, "stmt_while");
+        }
+        Stmt::ForEach(v) => {
+            begin(out, "stmt_foreach", Some(v.pos));
+            pattern(out, &v.var);
+            expr(out, &v.iter);
+            block(out, &v.body);
+            end(out, "stmt_foreach");
+        }
+        Stmt::Return(v) => {
+            begin(out, "stmt_return", Some(v.pos));
+            if let Some(e) = &v.value {
+                expr(out, e);
+            }
+            end(out, "stmt_return");
+        }
         Stmt::Break(pos) => record(out, "stmt_break", Some(*pos), ""),
         Stmt::Continue(pos) => record(out, "stmt_continue", Some(*pos), ""),
-        Stmt::Expr(e) => { begin(out, "stmt_expr", Some(e.pos)); expr(out, e); end(out, "stmt_expr"); }
-        Stmt::Nested(b) => { begin(out, "stmt_nested", None); block(out, b); end(out, "stmt_nested"); }
-        Stmt::TryCatch(v) => { begin(out, "stmt_try", Some(v.err_var.pos)); block(out, &v.body); ident(out, &v.err_var); block(out, &v.handler); end(out, "stmt_try"); }
-        Stmt::Widget(v) => { begin(out, "stmt_widget", Some(v.pos)); record(out, "widget_name", Some(v.pos), &v.kw); for e in &v.args { expr(out, e); } if let Some(b) = &v.body { block(out, b); } end(out, "stmt_widget"); }
-        Stmt::Display(b) => { begin(out, "stmt_display", None); block(out, b); end(out, "stmt_display"); }
-        Stmt::Match(ms) => { begin(out, "stmt_match", Some(ms.pos)); expr(out, &ms.scrutinee); for arm in &ms.arms { pattern(out, &arm.pattern); block(out, &arm.body); } end(out, "stmt_match"); }
+        Stmt::Expr(e) => {
+            begin(out, "stmt_expr", Some(e.pos));
+            expr(out, e);
+            end(out, "stmt_expr");
+        }
+        Stmt::Nested(b) => {
+            begin(out, "stmt_nested", None);
+            block(out, b);
+            end(out, "stmt_nested");
+        }
+        Stmt::TryCatch(v) => {
+            begin(out, "stmt_try", Some(v.err_var.pos));
+            block(out, &v.body);
+            ident(out, &v.err_var);
+            block(out, &v.handler);
+            end(out, "stmt_try");
+        }
+        Stmt::Widget(v) => {
+            begin(out, "stmt_widget", Some(v.pos));
+            record(out, "widget_name", Some(v.pos), &v.kw);
+            for e in &v.args {
+                expr(out, e);
+            }
+            if let Some(b) = &v.body {
+                block(out, b);
+            }
+            end(out, "stmt_widget");
+        }
+        Stmt::Display(b) => {
+            begin(out, "stmt_display", None);
+            block(out, b);
+            end(out, "stmt_display");
+        }
+        Stmt::Match(ms) => {
+            begin(out, "stmt_match", Some(ms.pos));
+            expr(out, &ms.scrutinee);
+            for arm in &ms.arms {
+                pattern(out, &arm.pattern);
+                block(out, &arm.body);
+            }
+            end(out, "stmt_match");
+        }
     }
 }
 
 pub fn dump(program: &Program) -> String {
     let mut out = String::new();
     begin(&mut out, "program", None);
-    for id in &program.imports { ident(&mut out, id); }
-    for decl in &program.structs { begin(&mut out, "struct", Some(decl.name.pos)); ident(&mut out, &decl.name); for p in &decl.type_params { ident(&mut out, p); } for (name, ty_value) in &decl.fields { ident(&mut out, name); ty(&mut out, ty_value); } end(&mut out, "struct"); }
-    for decl in &program.enums { begin(&mut out, "enum", Some(decl.name.pos)); ident(&mut out, &decl.name); for p in &decl.type_params { ident(&mut out, p); } for (name, payload) in &decl.variants { begin(&mut out, "variant", Some(name.pos)); ident(&mut out, name); for ty_value in payload { ty(&mut out, ty_value); } end(&mut out, "variant"); } end(&mut out, "enum"); }
-    for decl in &program.funcs { begin(&mut out, "function", Some(decl.name.pos)); ident(&mut out, &decl.name); for p in &decl.type_params { ident(&mut out, p); } for param in &decl.params { ty(&mut out, &param.ty); ident(&mut out, &param.name); } ty(&mut out, &decl.ret); block(&mut out, &decl.body); end(&mut out, "function"); }
-    for decl in &program.externs { begin(&mut out, "extern", Some(decl.pos)); record(&mut out, "abi", Some(decl.pos), &decl.abi); for func in &decl.funcs { begin(&mut out, "extern_function", Some(func.name.pos)); ident(&mut out, &func.name); for param in &func.params { ty(&mut out, &param.ty); ident(&mut out, &param.name); } ty(&mut out, &func.ret); end(&mut out, "extern_function"); } end(&mut out, "extern"); }
-    for decl in &program.consts { begin(&mut out, "const", Some(decl.name.pos)); ident(&mut out, &decl.name); ty(&mut out, &decl.ty); expr(&mut out, &decl.init); end(&mut out, "const"); }
-    if let Some(app) = &program.app { begin(&mut out, "app", app.name.as_ref().map(|n| n.pos)); if let Some(name) = &app.name { ident(&mut out, name); } block(&mut out, &app.body); end(&mut out, "app"); }
+    for id in &program.imports {
+        ident(&mut out, id);
+    }
+    for decl in &program.structs {
+        begin(&mut out, "struct", Some(decl.name.pos));
+        ident(&mut out, &decl.name);
+        for p in &decl.type_params {
+            ident(&mut out, p);
+        }
+        for (name, ty_value) in &decl.fields {
+            ident(&mut out, name);
+            ty(&mut out, ty_value);
+        }
+        end(&mut out, "struct");
+    }
+    for decl in &program.enums {
+        begin(&mut out, "enum", Some(decl.name.pos));
+        ident(&mut out, &decl.name);
+        for p in &decl.type_params {
+            ident(&mut out, p);
+        }
+        for (name, payload) in &decl.variants {
+            begin(&mut out, "variant", Some(name.pos));
+            ident(&mut out, name);
+            for ty_value in payload {
+                ty(&mut out, ty_value);
+            }
+            end(&mut out, "variant");
+        }
+        end(&mut out, "enum");
+    }
+    for decl in &program.funcs {
+        begin(&mut out, "function", Some(decl.name.pos));
+        ident(&mut out, &decl.name);
+        for p in &decl.type_params {
+            ident(&mut out, p);
+        }
+        for param in &decl.params {
+            ty(&mut out, &param.ty);
+            ident(&mut out, &param.name);
+        }
+        ty(&mut out, &decl.ret);
+        block(&mut out, &decl.body);
+        end(&mut out, "function");
+    }
+    for decl in &program.externs {
+        begin(&mut out, "extern", Some(decl.pos));
+        record(&mut out, "abi", Some(decl.pos), &decl.abi);
+        for func in &decl.funcs {
+            begin(&mut out, "extern_function", Some(func.name.pos));
+            ident(&mut out, &func.name);
+            for param in &func.params {
+                ty(&mut out, &param.ty);
+                ident(&mut out, &param.name);
+            }
+            ty(&mut out, &func.ret);
+            end(&mut out, "extern_function");
+        }
+        end(&mut out, "extern");
+    }
+    for decl in &program.consts {
+        begin(&mut out, "const", Some(decl.name.pos));
+        ident(&mut out, &decl.name);
+        ty(&mut out, &decl.ty);
+        expr(&mut out, &decl.init);
+        end(&mut out, "const");
+    }
+    if let Some(app) = &program.app {
+        begin(&mut out, "app", app.name.as_ref().map(|n| n.pos));
+        if let Some(name) = &app.name {
+            ident(&mut out, name);
+        }
+        block(&mut out, &app.body);
+        end(&mut out, "app");
+    }
     end(&mut out, "program");
     out
 }
@@ -267,7 +524,10 @@ mod tests {
             col: 4,
             message: "ভুল\nবার্তা".to_string(),
         }];
-        assert_eq!(dump_errors("parse", &errors), "ERR\tparse\t2\t4\tভুল\\nবার্তা\n");
+        assert_eq!(
+            dump_errors("parse", &errors),
+            "ERR\tparse\t2\t4\tভুল\\nবার্তা\n"
+        );
     }
 
     #[test]
@@ -296,6 +556,9 @@ mod tests {
             assert!(!first.contains("StructDecl"));
             checked += 1;
         }
-        assert!(checked >= 50, "too few golden AST fixtures checked: {checked}");
+        assert!(
+            checked >= 50,
+            "too few golden AST fixtures checked: {checked}"
+        );
     }
 }

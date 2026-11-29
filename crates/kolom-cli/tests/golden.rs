@@ -63,7 +63,9 @@ fn blocks(v: Vec<String>) -> String {
 
 #[test]
 fn golden() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("golden");
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("golden");
     let mut failures: Vec<String> = Vec::new();
     let mut count = 0usize;
 
@@ -94,8 +96,13 @@ fn golden() {
 
         let expected_path = dir.join("expected.txt");
         if !expected_path.exists() {
-            fs::write(&expected_path, &got)
-                .unwrap_or_else(|e| panic!("{}: cannot write expected.txt ({})", expected_path.display(), e));
+            fs::write(&expected_path, &got).unwrap_or_else(|e| {
+                panic!(
+                    "{}: cannot write expected.txt ({})",
+                    expected_path.display(),
+                    e
+                )
+            });
             continue;
         }
         let expected = fs::read_to_string(&expected_path).unwrap();

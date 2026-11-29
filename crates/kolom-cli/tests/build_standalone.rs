@@ -25,7 +25,8 @@ fn path_without_c_compilers() -> String {
     std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())
         .filter(|dir| {
             !names.iter().any(|n| {
-                dir.join(format!("{n}{}", std::env::consts::EXE_SUFFIX)).exists()
+                dir.join(format!("{n}{}", std::env::consts::EXE_SUFFIX))
+                    .exists()
             })
         })
         .map(|p| p.to_string_lossy().into_owned())
@@ -53,14 +54,26 @@ fn sysroot() -> Result<PathBuf, String> {
 
 fn build_sysroot() -> Result<PathBuf, String> {
     let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
-    let profile = if cfg!(debug_assertions) { "debug" } else { "release" };
+    let profile = if cfg!(debug_assertions) {
+        "debug"
+    } else {
+        "release"
+    };
 
-    let runtime = repo.join("target").join("x86_64-pc-windows-gnu").join(profile).join("libkolom_runtime.a");
+    let runtime = repo
+        .join("target")
+        .join("x86_64-pc-windows-gnu")
+        .join(profile)
+        .join("libkolom_runtime.a");
     if !runtime.exists() {
         return Err(format!(
             "GNU-target runtime not built. Run:\n    \
              cargo build{} -p kolom-runtime --target x86_64-pc-windows-gnu",
-            if profile == "release" { " --release" } else { "" }
+            if profile == "release" {
+                " --release"
+            } else {
+                ""
+            }
         ));
     }
     let lld = kolom_codegen_cranelift::link::find_linker().ok_or("rust-lld.exe not found")?;
@@ -75,11 +88,27 @@ fn build_sysroot() -> Result<PathBuf, String> {
 
     let ml = mingw.join("x86_64-w64-mingw32").join("lib");
     for f in [
-        "crt2.o", "crtbegin.o", "crtend.o",
-        "libmingw32.a", "libmingwex.a", "libmoldname.a", "libucrt.a", "libucrtbase.a", "libmsvcrt.a",
-        "libkernel32.a", "libuser32.a", "libgdi32.a", "libadvapi32.a", "libshell32.a",
-        "libuserenv.a", "libws2_32.a", "libbcrypt.a", "libntdll.a", "libsynchronization.a",
-        "libole32.a", "liboleaut32.a",
+        "crt2.o",
+        "crtbegin.o",
+        "crtend.o",
+        "libmingw32.a",
+        "libmingwex.a",
+        "libmoldname.a",
+        "libucrt.a",
+        "libucrtbase.a",
+        "libmsvcrt.a",
+        "libkernel32.a",
+        "libuser32.a",
+        "libgdi32.a",
+        "libadvapi32.a",
+        "libshell32.a",
+        "libuserenv.a",
+        "libws2_32.a",
+        "libbcrypt.a",
+        "libntdll.a",
+        "libsynchronization.a",
+        "libole32.a",
+        "liboleaut32.a",
     ] {
         let src = ml.join(f);
         if src.exists() {
@@ -87,7 +116,8 @@ fn build_sysroot() -> Result<PathBuf, String> {
         }
     }
     // libgcc lives under a version-stamped directory.
-    if let Ok(entries) = std::fs::read_dir(mingw.join("lib").join("gcc").join("x86_64-w64-mingw32")) {
+    if let Ok(entries) = std::fs::read_dir(mingw.join("lib").join("gcc").join("x86_64-w64-mingw32"))
+    {
         for e in entries.flatten() {
             for f in ["libgcc.a", "libgcc_eh.a"] {
                 let src = e.path().join(f);
@@ -121,7 +151,10 @@ fn find_mingw_root() -> Option<PathBuf> {
 }
 
 fn fixture_dir(rel: &str) -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests").join("golden").join(rel)
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("golden")
+        .join(rel)
 }
 
 /// Builds `fixture` with a C-compiler-free PATH and asserts its output
@@ -134,14 +167,22 @@ fn assert_fixture_matches_reference(fixture: &str) {
         .unwrap_or_else(|e| panic!("{fixture}: cannot read expected.txt: {e}"));
     let got = build_and_run(&dir.join("main.ক"));
     let norm = |s: &str| s.replace("\r\n", "\n");
-    assert_eq!(norm(&got), norm(&expected), "{fixture}: output differs from the reference expected.txt");
+    assert_eq!(
+        norm(&got),
+        norm(&expected),
+        "{fixture}: output differs from the reference expected.txt"
+    );
 }
 
 /// Builds `src_path` via the real CLI (with a C-compiler-free PATH) and
 /// returns the produced executable's stdout.
 fn build_and_run(src_path: &Path) -> String {
     let kolom = kolom_exe();
-    assert!(kolom.exists(), "kolom binary not found at {}", kolom.display());
+    assert!(
+        kolom.exists(),
+        "kolom binary not found at {}",
+        kolom.display()
+    );
     let sysroot = sysroot().unwrap_or_else(|e| panic!("cannot assemble sysroot: {e}"));
 
     let out = Command::new(&kolom)
@@ -161,9 +202,14 @@ fn build_and_run(src_path: &Path) -> String {
     // The CLI prints the path of the executable it produced.
     let exe = String::from_utf8_lossy(&out.stdout).trim().to_string();
     assert!(!exe.is_empty(), "kolom printed no output path");
-    assert!(Path::new(&exe).exists(), "reported exe does not exist: {exe}");
+    assert!(
+        Path::new(&exe).exists(),
+        "reported exe does not exist: {exe}"
+    );
 
-    let run = Command::new(&exe).output().expect("failed to run produced exe");
+    let run = Command::new(&exe)
+        .output()
+        .expect("failed to run produced exe");
     assert!(
         run.status.success(),
         "produced exe exited {:?}:\n{}",
@@ -237,7 +283,11 @@ fn build_array_push_grows_correctly_at_scale() {
 fn build_extern_ffi_links_and_calls_real_symbol() {
     let got = build_and_run(&fixture_dir("54_extern_ffi").join("main.ক"));
     let norm = |s: &str| s.replace("\r\n", "\n");
-    assert_eq!(norm(&got), "120\n5040\n", "kl_math_factorial via এক্সটার্ন did not link/call correctly");
+    assert_eq!(
+        norm(&got),
+        "120\n5040\n",
+        "kl_math_factorial via এক্সটার্ন did not link/call correctly"
+    );
 }
 
 /// Regression test for a native STATUS_STACK_OVERFLOW crash found during a
@@ -268,7 +318,11 @@ fn build_deep_recursion_does_not_overflow_native_stack() {
     )
     .unwrap();
     let got = build_and_run(&path);
-    assert_eq!(got.trim(), "100000", "natively-compiled recursion at depth 100000 crashed or gave the wrong answer");
+    assert_eq!(
+        got.trim(),
+        "100000",
+        "natively-compiled recursion at depth 100000 crashed or gave the wrong answer"
+    );
 }
 
 // `55_module_stress` (docs/v2-prerequisites.md §৮) deliberately mixes
@@ -286,8 +340,10 @@ fn build_deep_recursion_does_not_overflow_native_stack() {
 fn scrubbed_path_really_has_no_c_compiler() {
     let scrubbed = path_without_c_compilers();
     for name in ["gcc", "clang", "cc", "cl"] {
-        let found = std::env::split_paths(&scrubbed)
-            .any(|d| d.join(format!("{name}{}", std::env::consts::EXE_SUFFIX)).exists());
+        let found = std::env::split_paths(&scrubbed).any(|d| {
+            d.join(format!("{name}{}", std::env::consts::EXE_SUFFIX))
+                .exists()
+        });
         assert!(!found, "{name} still reachable on the scrubbed PATH");
     }
 }

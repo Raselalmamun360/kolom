@@ -27,10 +27,14 @@
 pub(crate) mod imp {
     use std::ffi::c_void;
     use windows_sys::core::PCWSTR;
-    use windows_sys::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+    use windows_sys::Win32::Foundation::{
+        COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
+    };
     use windows_sys::Win32::Globalization::{MultiByteToWideChar, CP_UTF8};
     use windows_sys::Win32::Graphics::Gdi::*;
-    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
+    use windows_sys::Win32::System::LibraryLoader::{
+        GetModuleHandleW, GetProcAddress, LoadLibraryW,
+    };
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
     use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
@@ -227,7 +231,10 @@ pub(crate) mod imp {
             }
             let x = *(inner_ptr.add(ARR_HEADER) as *const f64);
             let y = *(inner_ptr.add(ARR_HEADER + 8) as *const f64);
-            pts.push(POINT { x: x as i32, y: y as i32 });
+            pts.push(POINT {
+                x: x as i32,
+                y: y as i32,
+            });
         }
         pts
     }
@@ -340,7 +347,10 @@ pub(crate) mod imp {
     fn alloc(kind: i32) -> usize {
         let u = ui();
         let idx = u.pool.len();
-        u.pool.push(Widget { kind, ..Default::default() });
+        u.pool.push(Widget {
+            kind,
+            ..Default::default()
+        });
         if let Some(&parent) = u.stack.last() {
             u.pool[parent].children.push(idx);
         }
@@ -378,7 +388,8 @@ pub(crate) mod imp {
         let i = alloc(W_BUTTON);
         ui().pool[i].text = w;
         if h != 0 {
-            ui().pool[i].handler = Some(unsafe { std::mem::transmute::<usize, Handler>(h as usize) });
+            ui().pool[i].handler =
+                Some(unsafe { std::mem::transmute::<usize, Handler>(h as usize) });
         }
     }
 
@@ -622,7 +633,12 @@ pub(crate) mod imp {
                 }
                 C_FILLRECT => {
                     let br = CreateSolidBrush(u.gcolor);
-                    let fr = RECT { left: a, top: b, right: a + c, bottom: b + d };
+                    let fr = RECT {
+                        left: a,
+                        top: b,
+                        right: a + c,
+                        bottom: b + d,
+                    };
                     FillRect(dc, &fr, br);
                     DeleteObject(br as _);
                 }
@@ -747,7 +763,11 @@ pub(crate) mod imp {
                 }
                 C_FONT => {
                     let face = u.gbuf[i].txt.clone();
-                    let face = if face.is_empty() { wide("Nirmala UI") } else { face };
+                    let face = if face.is_empty() {
+                        wide("Nirmala UI")
+                    } else {
+                        face
+                    };
                     let nf = CreateFontW(
                         -a,
                         0,
@@ -809,7 +829,11 @@ pub(crate) mod imp {
                 FillRect(dc, &box_, br);
                 DeleteObject(br as _);
                 let focused = ui().pool[idx].focused;
-                let fb = CreateSolidBrush(if focused { rgb(0, 120, 215) } else { rgb(160, 160, 160) });
+                let fb = CreateSolidBrush(if focused {
+                    rgb(0, 120, 215)
+                } else {
+                    rgb(160, 160, 160)
+                });
                 FrameRect(dc, &box_, fb);
                 DeleteObject(fb as _);
                 SetTextColor(dc, rgb(25, 25, 25));
@@ -844,10 +868,19 @@ pub(crate) mod imp {
                     let mem = CreateCompatibleDC(dc);
                     let oldb = SelectObject(mem, bmp as _);
                     let mut bm: BITMAP = std::mem::zeroed();
-                    if GetObjectW(bmp as _, std::mem::size_of::<BITMAP>() as i32, &mut bm as *mut _ as *mut c_void) != 0 {
+                    if GetObjectW(
+                        bmp as _,
+                        std::mem::size_of::<BITMAP>() as i32,
+                        &mut bm as *mut _ as *mut c_void,
+                    ) != 0
+                    {
                         let (bw, bh) = (bm.bmWidth, bm.bmHeight);
                         let bwid = box_.right - box_.left;
-                        let mut sc = if bwid > 0 { bwid as f64 / bw as f64 } else { 1.0 };
+                        let mut sc = if bwid > 0 {
+                            bwid as f64 / bw as f64
+                        } else {
+                            1.0
+                        };
                         if (bh as f64 * sc) > (box_.bottom - box_.top) as f64 {
                             sc = (box_.bottom - box_.top) as f64 / bh as f64;
                         }
@@ -882,13 +915,22 @@ pub(crate) mod imp {
                 let mut cx = box_.left;
                 for &c in &children {
                     let ch = measure(c, cw);
-                    let cr = RECT { left: cx, top: box_.top, right: cx + cw, bottom: box_.top + ch };
+                    let cr = RECT {
+                        left: cx,
+                        top: box_.top,
+                        right: cx + cw,
+                        bottom: box_.top + ch,
+                    };
                     paint(dc, c, cr);
                     cx += cw + GAP;
                 }
             }
             W_CARD | W_DIALOG => {
-                let br = CreateSolidBrush(if kind == W_CARD { rgb(245, 245, 245) } else { rgb(235, 240, 250) });
+                let br = CreateSolidBrush(if kind == W_CARD {
+                    rgb(245, 245, 245)
+                } else {
+                    rgb(235, 240, 250)
+                });
                 FillRect(dc, &box_, br);
                 DeleteObject(br as _);
                 FrameRect(dc, &box_, GetStockObject(GRAY_BRUSH) as HBRUSH);
@@ -896,7 +938,12 @@ pub(crate) mod imp {
                 let mut y = box_.top + 12;
                 for &c in &children {
                     let ch = measure(c, (box_.right - box_.left) - 24);
-                    let cr = RECT { left: box_.left + 12, top: y, right: box_.right - 12, bottom: y + ch };
+                    let cr = RECT {
+                        left: box_.left + 12,
+                        top: y,
+                        right: box_.right - 12,
+                        bottom: y + ch,
+                    };
                     paint(dc, c, cr);
                     y += ch + GAP;
                 }
@@ -906,7 +953,12 @@ pub(crate) mod imp {
                 let mut y = box_.top;
                 for &c in &children {
                     let ch = measure(c, box_.right - box_.left);
-                    let cr = RECT { left: box_.left, top: y, right: box_.right, bottom: y + ch };
+                    let cr = RECT {
+                        left: box_.left,
+                        top: y,
+                        right: box_.right,
+                        bottom: y + ch,
+                    };
                     paint(dc, c, cr);
                     y += ch + GAP;
                 }
@@ -937,7 +989,16 @@ pub(crate) mod imp {
         if u.gbuf.len() >= 4096 {
             return;
         }
-        u.gbuf.push(GCmd { op, a, b, c, d, e, txt, pts });
+        u.gbuf.push(GCmd {
+            op,
+            a,
+            b,
+            c,
+            d,
+            e,
+            txt,
+            pts,
+        });
     }
 
     #[no_mangle]
@@ -951,7 +1012,14 @@ pub(crate) mod imp {
     }
     #[no_mangle]
     pub extern "C" fn kl_g_line(x1: i64, y1: i64, x2: i64, y2: i64) {
-        gpush(C_LINE, x1 as i32, y1 as i32, x2 as i32, y2 as i32, Vec::new());
+        gpush(
+            C_LINE,
+            x1 as i32,
+            y1 as i32,
+            x2 as i32,
+            y2 as i32,
+            Vec::new(),
+        );
     }
     #[no_mangle]
     pub extern "C" fn kl_g_rect(x: i64, y: i64, w: i64, h: i64) {
@@ -959,7 +1027,14 @@ pub(crate) mod imp {
     }
     #[no_mangle]
     pub extern "C" fn kl_g_fillrect(x: i64, y: i64, w: i64, h: i64) {
-        gpush(C_FILLRECT, x as i32, y as i32, w as i32, h as i32, Vec::new());
+        gpush(
+            C_FILLRECT,
+            x as i32,
+            y as i32,
+            w as i32,
+            h as i32,
+            Vec::new(),
+        );
     }
     #[no_mangle]
     pub extern "C" fn kl_g_circle(cx: i64, cy: i64, r: i64) {
@@ -971,11 +1046,25 @@ pub(crate) mod imp {
     }
     #[no_mangle]
     pub extern "C" fn kl_g_ellipse(cx: i64, cy: i64, rx: i64, ry: i64) {
-        gpush(C_ELLIPSE, cx as i32, cy as i32, rx as i32, ry as i32, Vec::new());
+        gpush(
+            C_ELLIPSE,
+            cx as i32,
+            cy as i32,
+            rx as i32,
+            ry as i32,
+            Vec::new(),
+        );
     }
     #[no_mangle]
     pub extern "C" fn kl_g_fillellipse(cx: i64, cy: i64, rx: i64, ry: i64) {
-        gpush(C_FILLELLIPSE, cx as i32, cy as i32, rx as i32, ry as i32, Vec::new());
+        gpush(
+            C_FILLELLIPSE,
+            cx as i32,
+            cy as i32,
+            rx as i32,
+            ry as i32,
+            Vec::new(),
+        );
     }
     #[no_mangle]
     pub extern "C" fn kl_g_path(points: *mut u8) {
@@ -991,15 +1080,36 @@ pub(crate) mod imp {
     }
     #[no_mangle]
     pub extern "C" fn kl_g_arc(cx: i64, cy: i64, r: i64, start: i64, end: i64) {
-        gpush_e(C_ARC, cx as i32, cy as i32, r as i32, start as i32, end as i32);
+        gpush_e(
+            C_ARC,
+            cx as i32,
+            cy as i32,
+            r as i32,
+            start as i32,
+            end as i32,
+        );
     }
     #[no_mangle]
     pub extern "C" fn kl_g_sector(cx: i64, cy: i64, r: i64, start: i64, end: i64) {
-        gpush_e(C_SECTOR, cx as i32, cy as i32, r as i32, start as i32, end as i32);
+        gpush_e(
+            C_SECTOR,
+            cx as i32,
+            cy as i32,
+            r as i32,
+            start as i32,
+            end as i32,
+        );
     }
     #[no_mangle]
     pub extern "C" fn kl_g_fillsector(cx: i64, cy: i64, r: i64, start: i64, end: i64) {
-        gpush_e(C_FILLSECTOR, cx as i32, cy as i32, r as i32, start as i32, end as i32);
+        gpush_e(
+            C_FILLSECTOR,
+            cx as i32,
+            cy as i32,
+            r as i32,
+            start as i32,
+            end as i32,
+        );
     }
     #[no_mangle]
     pub extern "C" fn kl_g_text(x: i64, y: i64, s: *mut u8) {
@@ -1015,7 +1125,10 @@ pub(crate) mod imp {
     // ---- window + message loop ----
 
     fn env_ms(name: &str) -> Option<u32> {
-        std::env::var(name).ok().and_then(|v| v.trim().parse::<u32>().ok()).filter(|&v| v > 0)
+        std::env::var(name)
+            .ok()
+            .and_then(|v| v.trim().parse::<u32>().ok())
+            .filter(|&v| v > 0)
     }
 
     fn next_scripted_click() -> Option<i32> {
@@ -1063,7 +1176,8 @@ pub(crate) mod imp {
     fn next_scripted_input() -> Option<InputStep> {
         let u = ui();
         if u.input_script_pos < u.input_script.len() {
-            let step = std::mem::replace(&mut u.input_script[u.input_script_pos], InputStep::Key(0));
+            let step =
+                std::mem::replace(&mut u.input_script[u.input_script_pos], InputStep::Key(0));
             u.input_script_pos += 1;
             Some(step)
         } else {
@@ -1245,7 +1359,10 @@ pub(crate) mod imp {
                                 }
                             }
                             InvalidateRect(h, std::ptr::null(), 1);
-                            let ms = env_ms("KLOM_UI_AUTOCLOSE_MS").map(|v| v / 3).unwrap_or(400).max(60);
+                            let ms = env_ms("KLOM_UI_AUTOCLOSE_MS")
+                                .map(|v| v / 3)
+                                .unwrap_or(400)
+                                .max(60);
                             SetTimer(h, TIMER_CLICKS, ms, None);
                             return 0;
                         }
@@ -1274,7 +1391,10 @@ pub(crate) mod imp {
                                     }
                                 }
                             }
-                            let ms = env_ms("KLOM_UI_AUTOCLOSE_MS").map(|v| v / 3).unwrap_or(200).max(60);
+                            let ms = env_ms("KLOM_UI_AUTOCLOSE_MS")
+                                .map(|v| v / 3)
+                                .unwrap_or(200)
+                                .max(60);
                             SetTimer(h, TIMER_INPUT, ms, None);
                             return 0;
                         }
@@ -1336,7 +1456,10 @@ pub(crate) mod imp {
             if let Ok(sc) = std::env::var("KLOM_UI_SCRIPT_CLICKS") {
                 if !sc.trim().is_empty() {
                     let u = ui();
-                    u.click_script = sc.split(',').filter_map(|p| p.trim().parse::<i32>().ok()).collect();
+                    u.click_script = sc
+                        .split(',')
+                        .filter_map(|p| p.trim().parse::<i32>().ok())
+                        .collect();
                     u.click_pos = 0;
                     SetTimer(hwnd, TIMER_CLICKS, 300, None);
                     return;

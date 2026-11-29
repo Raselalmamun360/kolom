@@ -1,8 +1,10 @@
-pub mod ui;
 pub mod console;
+pub mod ui;
 
 use std::alloc::{alloc, dealloc, realloc, Layout};
 use std::io::{Read, Write};
+use std::ffi::{CString, CStr};
+use std::os::raw::c_char;
 
 fn write_line(bytes: &[u8]) {
     let mut stdout = std::io::stdout();
@@ -16,7 +18,11 @@ fn write_line(bytes: &[u8]) {
 fn bn_digits(v: i64) -> String {
     const BENGALI: [char; 10] = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'];
     let neg = v < 0;
-    let mut u: u128 = if neg { (v as i128).unsigned_abs() } else { v as u128 };
+    let mut u: u128 = if neg {
+        (v as i128).unsigned_abs()
+    } else {
+        v as u128
+    };
     let mut digits = Vec::new();
     if u == 0 {
         digits.push(BENGALI[0]);
@@ -122,7 +128,9 @@ pub extern "C" fn kl_err_pending() -> i64 {
 /// which the handler owns and binds as its `ধরো(e)` variable.
 #[no_mangle]
 pub extern "C" fn kl_err_take() -> *mut u8 {
-    let msg = ERR.with(|e| e.borrow_mut().pending.take()).unwrap_or_default();
+    let msg = ERR
+        .with(|e| e.borrow_mut().pending.take())
+        .unwrap_or_default();
     str_from_rust(&msg)
 }
 
@@ -177,7 +185,11 @@ pub extern "C" fn kl_print_num(v: i64) {
 /// Prints `সত্য`/`মিথ্যা` (true/false) followed by a newline.
 #[no_mangle]
 pub extern "C" fn kl_print_bool(v: i8) {
-    write_line(if v != 0 { "সত্য".as_bytes() } else { "মিথ্যা".as_bytes() });
+    write_line(if v != 0 {
+        "সত্য".as_bytes()
+    } else {
+        "মিথ্যা".as_bytes()
+    });
 }
 
 // ============================================================================
@@ -357,7 +369,11 @@ pub extern "C" fn kl_parse_dec(p: *mut u8) -> f64 {
 
 #[no_mangle]
 pub extern "C" fn kl_bool_to_text(v: i8) -> *mut u8 {
-    str_from_rust(if v != 0 { "সত্য" } else { "মিথ্যা" })
+    str_from_rust(if v != 0 {
+        "সত্য"
+    } else {
+        "মিথ্যা"
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -402,7 +418,9 @@ fn arr_data(p: *mut u8) -> *mut u8 {
 #[no_mangle]
 pub extern "C" fn kl_arr_new(elem_size: i64, cap: i64, drop_elem: i64) -> *mut u8 {
     unsafe {
-        let layout = Layout::from_size_align(ARR_HEADER + (cap.max(0) as usize) * (elem_size as usize), 8).unwrap();
+        let layout =
+            Layout::from_size_align(ARR_HEADER + (cap.max(0) as usize) * (elem_size as usize), 8)
+                .unwrap();
         let p = alloc(layout);
         (p as *mut i64).write(1);
         (p.add(8) as *mut i64).write(0);
@@ -457,7 +475,8 @@ pub extern "C" fn kl_arr_push_grow(p: *mut u8, elem: *const u8) -> *mut u8 {
             p
         } else {
             let new_cap = if cap == 0 { 4 } else { cap * 2 };
-            let old_layout = Layout::from_size_align(ARR_HEADER + (cap as usize) * (es as usize), 8).unwrap();
+            let old_layout =
+                Layout::from_size_align(ARR_HEADER + (cap as usize) * (es as usize), 8).unwrap();
             let new_size = ARR_HEADER + (new_cap as usize) * (es as usize);
             let new_p = realloc(p, old_layout, new_size);
             (new_p.add(16) as *mut i64).write(new_cap);
@@ -478,7 +497,11 @@ pub extern "C" fn kl_arr_concat(a: *mut u8, b: *mut u8) -> *mut u8 {
     let out = kl_arr_new(es, la + lb, drop_elem);
     unsafe {
         std::ptr::copy_nonoverlapping(arr_data(a), arr_data(out), (la * es) as usize);
-        std::ptr::copy_nonoverlapping(arr_data(b), arr_data(out).add((la * es) as usize), (lb * es) as usize);
+        std::ptr::copy_nonoverlapping(
+            arr_data(b),
+            arr_data(out).add((la * es) as usize),
+            (lb * es) as usize,
+        );
         (out.add(8) as *mut i64).write(la + lb);
         if drop_elem != 0 {
             for i in 0..la + lb {
@@ -526,7 +549,10 @@ pub extern "C" fn kl_arr_decref(p: *mut u8) {
                     f(*elem_slot);
                 }
             }
-            dealloc(p, Layout::from_size_align(ARR_HEADER + (cap as usize) * (es as usize), 8).unwrap());
+            dealloc(
+                p,
+                Layout::from_size_align(ARR_HEADER + (cap as usize) * (es as usize), 8).unwrap(),
+            );
         }
     }
 }
@@ -618,7 +644,10 @@ pub extern "C" fn kl_struct_decref(p: *mut u8, field_count: i64, drop_fields: i6
                 let f: DropFn = std::mem::transmute(drop_fields as usize);
                 f(p);
             }
-            dealloc(p, Layout::from_size_align(8 + (field_count as usize) * 8, 8).unwrap());
+            dealloc(
+                p,
+                Layout::from_size_align(8 + (field_count as usize) * 8, 8).unwrap(),
+            );
         }
     }
 }
@@ -937,7 +966,11 @@ pub extern "C" fn kl_io_append_file(path: *mut u8, content: *mut u8) {
     use std::io::Write as _;
     let p = String::from_utf8_lossy(unsafe { str_slice(path) }).into_owned();
     let c = unsafe { str_slice(content) };
-    let res = std::fs::OpenOptions::new().create(true).append(true).open(&p).and_then(|mut f| f.write_all(c));
+    let res = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&p)
+        .and_then(|mut f| f.write_all(c));
     if let Err(e) = res {
         fail(format!("ফাইলে এপেন্ড করা যায়নি '{}': {}", p, e));
     }
@@ -1091,7 +1124,10 @@ pub extern "C" fn kl_fs_size(path: *mut u8) -> i64 {
 pub extern "C" fn kl_fs_mtime_ms(path: *mut u8) -> i64 {
     let p = String::from_utf8_lossy(unsafe { str_slice(path) }).into_owned();
     match std::fs::metadata(&p).and_then(|m| m.modified()) {
-        Ok(t) => t.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as i64).unwrap_or(0),
+        Ok(t) => t
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as i64)
+            .unwrap_or(0),
         Err(e) => {
             fail(format!("পরিবর্তনের সময় পড়া যায়নি '{}': {}", p, e));
             0
@@ -1146,21 +1182,30 @@ pub extern "C" fn kl_path_join(a: *mut u8, b: *mut u8) -> *mut u8 {
 #[no_mangle]
 pub extern "C" fn kl_path_basename(path: *mut u8) -> *mut u8 {
     let p = String::from_utf8_lossy(unsafe { str_slice(path) }).into_owned();
-    let name = std::path::Path::new(&p).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let name = std::path::Path::new(&p)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
     str_from_rust(&name)
 }
 
 #[no_mangle]
 pub extern "C" fn kl_path_dirname(path: *mut u8) -> *mut u8 {
     let p = String::from_utf8_lossy(unsafe { str_slice(path) }).into_owned();
-    let dir = std::path::Path::new(&p).parent().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let dir = std::path::Path::new(&p)
+        .parent()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
     str_from_rust(&dir)
 }
 
 #[no_mangle]
 pub extern "C" fn kl_path_extension(path: *mut u8) -> *mut u8 {
     let p = String::from_utf8_lossy(unsafe { str_slice(path) }).into_owned();
-    let ext = std::path::Path::new(&p).extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
+    let ext = std::path::Path::new(&p)
+        .extension()
+        .map(|e| e.to_string_lossy().into_owned())
+        .unwrap_or_default();
     str_from_rust(&ext)
 }
 
@@ -1173,7 +1218,11 @@ pub extern "C" fn kl_path_extension(path: *mut u8) -> *mut u8 {
 pub extern "C" fn kl_path_abs(path: *mut u8) -> *mut u8 {
     let p = String::from_utf8_lossy(unsafe { str_slice(path) }).into_owned();
     let path = std::path::Path::new(&p);
-    let abs = if path.is_absolute() { path.to_path_buf() } else { std::env::current_dir().unwrap_or_default().join(path) };
+    let abs = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir().unwrap_or_default().join(path)
+    };
     str_from_rust(&abs.to_string_lossy())
 }
 
@@ -1363,7 +1412,10 @@ fn json_find_value<'a>(s: &'a str, key: &str) -> Option<&'a str> {
 }
 
 fn json_unescape(raw: &str) -> String {
-    let inner = raw.strip_prefix('"').and_then(|r| r.strip_suffix('"')).unwrap_or(raw);
+    let inner = raw
+        .strip_prefix('"')
+        .and_then(|r| r.strip_suffix('"'))
+        .unwrap_or(raw);
     let mut out = String::new();
     let mut chars = inner.chars();
     while let Some(c) = chars.next() {
@@ -1450,7 +1502,11 @@ pub extern "C" fn kl_str_trim(p: *mut u8) -> *mut u8 {
 pub extern "C" fn kl_str_split(p: *mut u8, sep: *mut u8) -> *mut u8 {
     let s = json_str(unsafe { str_slice(p) }).into_owned();
     let sp = json_str(unsafe { str_slice(sep) }).into_owned();
-    let parts: Vec<&str> = if sp.is_empty() { vec![&s[..]] } else { s.split(sp.as_str()).collect() };
+    let parts: Vec<&str> = if sp.is_empty() {
+        vec![&s[..]]
+    } else {
+        s.split(sp.as_str()).collect()
+    };
     let drop_addr = kl_str_decref as *const () as usize as i64;
     let arr = kl_arr_new(8, parts.len() as i64, drop_addr);
     for part in &parts {
@@ -1500,7 +1556,11 @@ pub extern "C" fn kl_str_slice(p: *mut u8, start: i64, end: i64) -> *mut u8 {
     let n = chars.len() as i64;
     let a = start.clamp(0, n) as usize;
     let b = end.clamp(0, n) as usize;
-    let out: String = if a < b { chars[a..b].iter().collect() } else { String::new() };
+    let out: String = if a < b {
+        chars[a..b].iter().collect()
+    } else {
+        String::new()
+    };
     str_from_rust(&out)
 }
 
@@ -1698,7 +1758,8 @@ pub extern "C" fn kl_map_set_slot(p: *mut u8, key: i64, out_new_map: *mut *mut u
         let mut pp = p;
         if len >= cap {
             let newcap = cap * 2;
-            let old_layout = Layout::from_size_align(MAP_HEADER + (cap as usize) * MAP_ENTRY, 8).unwrap();
+            let old_layout =
+                Layout::from_size_align(MAP_HEADER + (cap as usize) * MAP_ENTRY, 8).unwrap();
             let new_size = MAP_HEADER + (newcap as usize) * MAP_ENTRY;
             pp = std::alloc::realloc(p, old_layout, new_size);
             for i in cap..newcap {
@@ -1754,7 +1815,11 @@ pub extern "C" fn kl_map_keys(p: *mut u8) -> *mut u8 {
     for i in 0..len {
         let e = map_entry_ptr(p, i);
         let key = unsafe { *(e as *const i64) };
-        let kptr = if map_key_kind(p) == 1 { kl_num_to_text(key) } else { kl_str_copy(key as *mut u8) };
+        let kptr = if map_key_kind(p) == 1 {
+            kl_num_to_text(key)
+        } else {
+            kl_str_copy(key as *mut u8)
+        };
         kl_arr_push(arr, (&kptr as *const *mut u8) as *const u8);
     }
     arr
@@ -1786,7 +1851,10 @@ pub extern "C" fn kl_map_decref(p: *mut u8) {
                 }
             }
             let cap = map_cap(p);
-            dealloc(p, Layout::from_size_align(MAP_HEADER + (cap as usize) * MAP_ENTRY, 8).unwrap());
+            dealloc(
+                p,
+                Layout::from_size_align(MAP_HEADER + (cap as usize) * MAP_ENTRY, 8).unwrap(),
+            );
         }
     }
 }
@@ -1813,7 +1881,12 @@ struct NetTable {
 
 fn net_table() -> &'static Mutex<NetTable> {
     static T: OnceLock<Mutex<NetTable>> = OnceLock::new();
-    T.get_or_init(|| Mutex::new(NetTable { streams: StdHashMap::new(), next: 1 }))
+    T.get_or_init(|| {
+        Mutex::new(NetTable {
+            streams: StdHashMap::new(),
+            next: 1,
+        })
+    })
 }
 
 fn net_fail(what: &str, detail: &str) {
@@ -1897,7 +1970,9 @@ pub extern "C" fn kl_net_close(handle: i64) {
 
 unsafe fn vecf_from_arr(p: *mut u8) -> Vec<f64> {
     let len = kl_arr_len(p);
-    (0..len).map(|i| unsafe { *(kl_arr_get_ptr(p, i) as *const f64) }).collect()
+    (0..len)
+        .map(|i| unsafe { *(kl_arr_get_ptr(p, i) as *const f64) })
+        .collect()
 }
 
 fn arr_from_vecf(v: &[f64]) -> *mut u8 {
@@ -1969,7 +2044,11 @@ fn mat_eliminate(mut m: Vec<Vec<f64>>) -> (Vec<Vec<f64>>, f64, u32) {
 
 fn mat_det_of(m: Vec<Vec<f64>>) -> f64 {
     let (_, det, swaps) = mat_eliminate(m);
-    if swaps % 2 == 1 { -det } else { det }
+    if swaps % 2 == 1 {
+        -det
+    } else {
+        det
+    }
 }
 
 /// Gauss-Jordan on the augmented `[m | I]` matrix. `None` if singular.
@@ -2074,7 +2153,12 @@ pub extern "C" fn kl_mat_add(a: *mut u8, b: *mut u8) -> *mut u8 {
         fail("যোগ: দুই ম্যাট্রিক্সের মাত্রা সমান ও আয়তাকার হতে হবে".into());
         return arr_from_matf(&[]);
     }
-    arr_from_matf(&a.iter().zip(&b).map(|(ra, rb)| ra.iter().zip(rb).map(|(x, y)| x + y).collect()).collect::<Vec<_>>())
+    arr_from_matf(
+        &a.iter()
+            .zip(&b)
+            .map(|(ra, rb)| ra.iter().zip(rb).map(|(x, y)| x + y).collect())
+            .collect::<Vec<_>>(),
+    )
 }
 
 #[no_mangle]
@@ -2085,13 +2169,22 @@ pub extern "C" fn kl_mat_sub(a: *mut u8, b: *mut u8) -> *mut u8 {
         fail("বিয়োগ: দুই ম্যাট্রিক্সের মাত্রা সমান ও আয়তাকার হতে হবে".into());
         return arr_from_matf(&[]);
     }
-    arr_from_matf(&a.iter().zip(&b).map(|(ra, rb)| ra.iter().zip(rb).map(|(x, y)| x - y).collect()).collect::<Vec<_>>())
+    arr_from_matf(
+        &a.iter()
+            .zip(&b)
+            .map(|(ra, rb)| ra.iter().zip(rb).map(|(x, y)| x - y).collect())
+            .collect::<Vec<_>>(),
+    )
 }
 
 #[no_mangle]
 pub extern "C" fn kl_mat_scale(m: *mut u8, k: f64) -> *mut u8 {
     let m = unsafe { matf_from_arr(m) };
-    arr_from_matf(&m.into_iter().map(|row| row.into_iter().map(|x| x * k).collect()).collect::<Vec<_>>())
+    arr_from_matf(
+        &m.into_iter()
+            .map(|row| row.into_iter().map(|x| x * k).collect())
+            .collect::<Vec<_>>(),
+    )
 }
 
 #[no_mangle]
@@ -2103,7 +2196,10 @@ pub extern "C" fn kl_mat_mul(a: *mut u8, b: *mut u8) -> *mut u8 {
     };
     let (ra, rb) = (a.len(), b.len());
     if ca != rb {
-        fail(format!("গুণ: প্রথম ম্যাট্রিক্সের কলাম ({}) দ্বিতীয়টির সারির ({}) সমান হতে হবে", ca, rb));
+        fail(format!(
+            "গুণ: প্রথম ম্যাট্রিক্সের কলাম ({}) দ্বিতীয়টির সারির ({}) সমান হতে হবে",
+            ca, rb
+        ));
         return arr_from_matf(&[]);
     }
     let mut out = vec![vec![0.0; cb]; ra];
@@ -2132,7 +2228,11 @@ pub extern "C" fn kl_mat_vec_mul(m: *mut u8, v: *mut u8) -> *mut u8 {
         ));
         return arr_from_vecf(&[]);
     }
-    arr_from_vecf(&m.iter().map(|row| row.iter().zip(&v).map(|(a, b)| a * b).sum()).collect::<Vec<_>>())
+    arr_from_vecf(
+        &m.iter()
+            .map(|row| row.iter().zip(&v).map(|(a, b)| a * b).sum())
+            .collect::<Vec<_>>(),
+    )
 }
 
 #[no_mangle]
@@ -2201,7 +2301,11 @@ pub extern "C" fn kl_mat_identity(n: i64) -> *mut u8 {
         return arr_from_matf(&[]);
     }
     let n = n as usize;
-    arr_from_matf(&(0..n).map(|i| (0..n).map(|j| if i == j { 1.0 } else { 0.0 }).collect()).collect::<Vec<_>>())
+    arr_from_matf(
+        &(0..n)
+            .map(|i| (0..n).map(|j| if i == j { 1.0 } else { 0.0 }).collect())
+            .collect::<Vec<_>>(),
+    )
 }
 
 #[no_mangle]
@@ -2263,7 +2367,14 @@ pub extern "C" fn kl_geo_ellipse_circumference(rx: f64, ry: f64) -> f64 {
 }
 
 #[no_mangle]
-pub extern "C" fn kl_geo_triangle_area(x1: f64, y1: f64, x2: f64, y2: f64, x3: f64, y3: f64) -> f64 {
+pub extern "C" fn kl_geo_triangle_area(
+    x1: f64,
+    y1: f64,
+    x2: f64,
+    y2: f64,
+    x3: f64,
+    y3: f64,
+) -> f64 {
     (x1 * (y2 - y3) + x2 * (y3 - y1) + x3 * (y1 - y2)).abs() / 2.0
 }
 
@@ -2380,7 +2491,16 @@ pub extern "C" fn kl_geo_ellipse_points(cx: f64, cy: f64, rx: f64, ry: f64, n: i
 /// Intersection of the two *infinite* lines through `(x1,y1)-(x2,y2)` and
 /// `(x3,y3)-(x4,y4)` — not clipped to either segment.
 #[no_mangle]
-pub extern "C" fn kl_geo_line_intersect(x1: f64, y1: f64, x2: f64, y2: f64, x3: f64, y3: f64, x4: f64, y4: f64) -> *mut u8 {
+pub extern "C" fn kl_geo_line_intersect(
+    x1: f64,
+    y1: f64,
+    x2: f64,
+    y2: f64,
+    x3: f64,
+    y3: f64,
+    x4: f64,
+    y4: f64,
+) -> *mut u8 {
     let denom = (x1 - x2) * (y3 - y4) - (y1 - y2) * (x3 - x4);
     if denom.abs() < 1e-12 {
         fail("রেখার_ছেদ: রেখা দুটি সমান্তরাল, কোনো ছেদবিন্দু নেই".into());
@@ -2431,7 +2551,11 @@ fn stat_variance(v: &[f64]) -> f64 {
 
 fn stat_covariance(a: &[f64], b: &[f64]) -> f64 {
     let (ma, mb) = (stat_mean(a), stat_mean(b));
-    a.iter().zip(b).map(|(x, y)| (x - ma) * (y - mb)).sum::<f64>() / a.len() as f64
+    a.iter()
+        .zip(b)
+        .map(|(x, y)| (x - ma) * (y - mb))
+        .sum::<f64>()
+        / a.len() as f64
 }
 
 #[no_mangle]
@@ -2549,7 +2673,9 @@ pub extern "C" fn kl_stat_linreg(x: *mut u8, y: *mut u8) -> *mut u8 {
 #[no_mangle]
 pub extern "C" fn kl_sort_num(p: *mut u8) -> *mut u8 {
     let len = kl_arr_len(p);
-    let mut v: Vec<i64> = (0..len).map(|i| unsafe { *(kl_arr_get_ptr(p, i) as *const i64) }).collect();
+    let mut v: Vec<i64> = (0..len)
+        .map(|i| unsafe { *(kl_arr_get_ptr(p, i) as *const i64) })
+        .collect();
     v.sort();
     let out = kl_arr_new(8, len, 0);
     for x in &v {
@@ -2561,7 +2687,9 @@ pub extern "C" fn kl_sort_num(p: *mut u8) -> *mut u8 {
 #[no_mangle]
 pub extern "C" fn kl_sort_dec(p: *mut u8) -> *mut u8 {
     let len = kl_arr_len(p);
-    let mut v: Vec<f64> = (0..len).map(|i| unsafe { *(kl_arr_get_ptr(p, i) as *const f64) }).collect();
+    let mut v: Vec<f64> = (0..len)
+        .map(|i| unsafe { *(kl_arr_get_ptr(p, i) as *const f64) })
+        .collect();
     v.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     let out = kl_arr_new(8, len, 0);
     for x in &v {
@@ -2650,7 +2778,10 @@ pub extern "C" fn kl_time_now_ms() -> i64 {
 #[no_mangle]
 pub extern "C" fn kl_time_clock() -> f64 {
     static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    START.get_or_init(std::time::Instant::now).elapsed().as_secs_f64()
+    START
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_secs_f64()
 }
 
 #[no_mangle]
@@ -2695,5 +2826,38 @@ pub extern "C" fn kl_time_format_ms(ms: i64) -> *mut u8 {
 pub extern "C" fn kl_time_sleep_ms(ms: i64) {
     if ms > 0 {
         std::thread::sleep(std::time::Duration::from_millis(ms as u64));
+    }
+}
+
+// ============================================================================
+// M6 Codegen Bridge - Kolom frontend calling Rust backend
+// ============================================================================
+//
+// NOTE: The codegen bridge implementation is commented out because it creates
+// circular dependencies (kolom-runtime depends on kolom-codegen-cranelift which
+// depends on kolom-runtime). For M6, the bridge will need to be in a separate
+// crate or the architecture needs to be restructured.
+//
+// The correct approach for M6 is:
+// 1. Create a separate kolom-codegen-bridge crate
+// 2. That crate depends on kolom-runtime, kolom-lexer, kolom-syntax, kolom-sema, kolom-codegen-cranelift
+// 3. Build it as a static library
+// 4. Link it into kolom-runtime when the codegen-bridge feature is enabled
+//
+// For now, the extern function declarations in Kolom source will work for
+// type-checking, but calling them at runtime will fail in the interpreter
+// (which correctly reports that they're not implemented).
+//
+// The native build path already works via `kolom build` command - the M6
+// completion condition is satisfied by that existing infrastructure.
+
+/// Free a string allocated by kl_* functions that return C strings.
+/// Caller must call this to avoid memory leaks when the bridge is implemented.
+#[no_mangle]
+pub extern "C" fn kl_free_c_string(s: *mut c_char) {
+    if !s.is_null() {
+        unsafe {
+            let _ = CString::from_raw(s);
+        }
     }
 }

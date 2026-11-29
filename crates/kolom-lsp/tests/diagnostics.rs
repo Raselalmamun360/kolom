@@ -27,7 +27,12 @@ impl Client {
             .expect("spawn kolom-lsp");
         let stdin = child.stdin.take().unwrap();
         let reader = BufReader::new(child.stdout.take().unwrap());
-        Client { child, stdin, reader, next_id: 1 }
+        Client {
+            child,
+            stdin,
+            reader,
+            next_id: 1,
+        }
     }
 
     fn send(&mut self, msg: &Value) {
@@ -78,7 +83,10 @@ impl Client {
     fn wait_for_diagnostics(&mut self, uri: &str) -> Value {
         let deadline = Instant::now() + Duration::from_secs(10);
         loop {
-            assert!(Instant::now() < deadline, "timed out waiting for diagnostics for {uri}");
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for diagnostics for {uri}"
+            );
             let msg = self.read_message();
             if msg.get("method").and_then(Value::as_str) == Some("textDocument/publishDiagnostics")
                 && msg["params"]["uri"] == uri
@@ -89,7 +97,10 @@ impl Client {
     }
 
     fn initialize(&mut self) {
-        let id = self.request("initialize", json!({ "processId": null, "rootUri": null, "capabilities": {} }));
+        let id = self.request(
+            "initialize",
+            json!({ "processId": null, "rootUri": null, "capabilities": {} }),
+        );
         loop {
             let msg = self.read_message();
             if msg.get("id").and_then(Value::as_i64) == Some(id) {
@@ -142,7 +153,11 @@ fn undeclared_variable_reported_and_cleared_on_fix() {
     );
     let diags = c.wait_for_diagnostics(uri);
     let arr = diags.as_array().unwrap();
-    assert_eq!(arr.len(), 1, "expected exactly one diagnostic, got {diags:?}");
+    assert_eq!(
+        arr.len(),
+        1,
+        "expected exactly one diagnostic, got {diags:?}"
+    );
     assert!(arr[0]["message"].as_str().unwrap().contains("অজানা_ভ্যারিয়েবল"));
 
     // didChange (full sync) to valid content clears the error.
@@ -152,10 +167,17 @@ fn undeclared_variable_reported_and_cleared_on_fix() {
         json!({ "textDocument": { "uri": uri, "version": 2 }, "contentChanges": [{ "text": good_src }] }),
     );
     let diags = c.wait_for_diagnostics(uri);
-    assert_eq!(diags.as_array().unwrap().len(), 0, "expected diagnostics cleared, got {diags:?}");
+    assert_eq!(
+        diags.as_array().unwrap().len(),
+        0,
+        "expected diagnostics cleared, got {diags:?}"
+    );
 
     // didClose republishes empty diagnostics too.
-    c.notify("textDocument/didClose", json!({ "textDocument": { "uri": uri } }));
+    c.notify(
+        "textDocument/didClose",
+        json!({ "textDocument": { "uri": uri } }),
+    );
     let diags = c.wait_for_diagnostics(uri);
     assert_eq!(diags.as_array().unwrap().len(), 0);
 
@@ -174,7 +196,11 @@ fn valid_program_has_no_diagnostics() {
         json!({ "textDocument": { "uri": uri, "languageId": "kolom", "version": 1, "text": src } }),
     );
     let diags = c.wait_for_diagnostics(uri);
-    assert_eq!(diags.as_array().unwrap().len(), 0, "expected no diagnostics, got {diags:?}");
+    assert_eq!(
+        diags.as_array().unwrap().len(),
+        0,
+        "expected no diagnostics, got {diags:?}"
+    );
 
     c.shutdown();
 }

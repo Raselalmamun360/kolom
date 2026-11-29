@@ -120,24 +120,41 @@ fn handle_notification(
             docs.remove(&p.text_document.uri);
             // Clear diagnostics for a closed document rather than leaving
             // stale squiggles in a buffer the editor may reopen unmodified.
-            let params = PublishDiagnosticsParams { uri: p.text_document.uri, diagnostics: vec![], version: None };
-            connection.sender.send(Message::Notification(Notification::new(
-                "textDocument/publishDiagnostics".to_string(),
-                params,
-            )))?;
+            let params = PublishDiagnosticsParams {
+                uri: p.text_document.uri,
+                diagnostics: vec![],
+                version: None,
+            };
+            connection
+                .sender
+                .send(Message::Notification(Notification::new(
+                    "textDocument/publishDiagnostics".to_string(),
+                    params,
+                )))?;
         }
         _ => {}
     }
     Ok(())
 }
 
-fn publish(connection: &Connection, docs: &HashMap<Uri, String>, uri: &Uri) -> Result<(), Box<dyn std::error::Error>> {
+fn publish(
+    connection: &Connection,
+    docs: &HashMap<Uri, String>,
+    uri: &Uri,
+) -> Result<(), Box<dyn std::error::Error>> {
     let text = docs.get(uri).map(String::as_str).unwrap_or("");
     let diagnostics = analyze(uri, text);
-    let params = PublishDiagnosticsParams { uri: uri.clone(), diagnostics, version: None };
+    let params = PublishDiagnosticsParams {
+        uri: uri.clone(),
+        diagnostics,
+        version: None,
+    };
     connection
         .sender
-        .send(Message::Notification(Notification::new("textDocument/publishDiagnostics".to_string(), params)))?;
+        .send(Message::Notification(Notification::new(
+            "textDocument/publishDiagnostics".to_string(),
+            params,
+        )))?;
     Ok(())
 }
 
@@ -198,7 +215,10 @@ fn uri_to_dir(uri: &Uri) -> Option<std::path::PathBuf> {
     let mut s: &str = decoded.as_ref();
     if cfg!(windows) {
         let b = s.as_bytes();
-        if b.first() == Some(&b'/') && b.get(1).is_some_and(u8::is_ascii_alphabetic) && b.get(2) == Some(&b':') {
+        if b.first() == Some(&b'/')
+            && b.get(1).is_some_and(u8::is_ascii_alphabetic)
+            && b.get(2) == Some(&b':')
+        {
             s = &s[1..];
         }
     }
@@ -220,7 +240,16 @@ fn to_lsp(d: &kolom_lexer::Diagnostic) -> Diagnostic {
     let line = d.line.saturating_sub(1);
     let col = d.col.saturating_sub(1);
     Diagnostic {
-        range: Range { start: Position { line, character: col }, end: Position { line, character: col + 1 } },
+        range: Range {
+            start: Position {
+                line,
+                character: col,
+            },
+            end: Position {
+                line,
+                character: col + 1,
+            },
+        },
         severity: Some(DiagnosticSeverity::ERROR),
         source: Some("kolom".to_string()),
         message: d.message.clone(),
@@ -229,5 +258,14 @@ fn to_lsp(d: &kolom_lexer::Diagnostic) -> Diagnostic {
 }
 
 fn zero_range() -> Range {
-    Range { start: Position { line: 0, character: 0 }, end: Position { line: 0, character: 1 } }
+    Range {
+        start: Position {
+            line: 0,
+            character: 0,
+        },
+        end: Position {
+            line: 0,
+            character: 1,
+        },
+    }
 }

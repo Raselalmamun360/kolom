@@ -1,0 +1,4 @@
+// Simple program to test native build
+অ্যাপ {
+    লেখো("Hello from native binary!")
+}

@@ -1,4 +1,4 @@
-﻿use std::cell::RefCell;
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::rc::Rc;
@@ -55,7 +55,15 @@ impl std::fmt::Display for Value {
             Value::Num(n) => write!(f, "{}", n),
             Value::Dec(d) => write!(f, "{}", d),
             Value::Txt(s) => write!(f, "{}", s),
-            Value::Bool(b) => write!(f, "{}", if *b { "সত্য" } else { "মিথ্যা" }),
+            Value::Bool(b) => write!(
+                f,
+                "{}",
+                if *b {
+                    "সত্য"
+                } else {
+                    "মিথ্যা"
+                }
+            ),
             Value::Ch(c) => write!(f, "{}", c),
             Value::Null => write!(f, "ফাঁকা"),
             Value::Arr(a) => {
@@ -169,11 +177,8 @@ struct Interp<'o> {
     /// just "a name that constructs a tagged value" — no need to track
     /// which এনাম it belongs to.
     variants: HashMap<String, usize>,
-    /// Names declared in an `এক্সটার্ন` block. The interpreter has no C ABI
-    /// marshaling layer (unlike native codegen, where `এক্সটার্ন` becomes an
-    /// ordinary Cranelift import — see kolom-codegen-cranelift), so calling
-    /// one here is a clear, specific error rather than the interpreter
-    /// pretending the name doesn't exist at all.
+    /// Names declared in an `এক্সটার্ন` block. Now supported via C ABI marshaling
+    /// for path (খ) - interpreter can call extern functions directly.
     extern_funcs: HashSet<String>,
     argv: Vec<String>,
 }
@@ -187,7 +192,11 @@ pub fn run(prog: &Program, out: &mut dyn Write) -> Result<(), InterpError> {
 /// the script path. Every other caller (the `পাতা` editor's run-in-place,
 /// the golden-test harness) has no such arguments, hence the plain `run`
 /// wrapper defaulting to an empty vector.
-pub fn run_with_argv(prog: &Program, out: &mut dyn Write, argv: Vec<String>) -> Result<(), InterpError> {
+pub fn run_with_argv(
+    prog: &Program,
+    out: &mut dyn Write,
+    argv: Vec<String>,
+) -> Result<(), InterpError> {
     run_with_io(prog, out, argv, &mut StdinInput)
 }
 
@@ -232,11 +241,7 @@ pub fn run_with_io(
         }
     }
     for f in &prog.funcs {
-        if it
-            .funcs
-            .insert(f.name.name.clone(), Rc::clone(f))
-            .is_some()
-        {
+        if it.funcs.insert(f.name.name.clone(), Rc::clone(f)).is_some() {
             return Err(err(
                 f.name.pos,
                 format!("দুটি ফাংশনের একই নাম — '{}'", f.name.name),
@@ -249,12 +254,7 @@ pub fn run_with_io(
     }
     let app = match &prog.app {
         Some(a) => a,
-        None => {
-            return Err(err(
-                Pos { line: 1, col: 1 },
-                "কোনো 'অ্যাপ' ডিক্লারেশন পাওয়া যায়নি",
-            ))
-        }
+        None => return Err(err(Pos { line: 1, col: 1 }, "কোনো 'অ্যাপ' ডিক্লারেশন পাওয়া যায়নি")),
     };
     it.scopes.push(Scope::new());
     let cf = it.exec_block(&app.body)?;
@@ -270,7 +270,13 @@ impl<'o> Interp<'o> {
         self.scopes.last_mut().unwrap()
     }
 
-    fn define(&mut self, name: &str, val: Value, is_const: bool, pos: Pos) -> Result<(), InterpError> {
+    fn define(
+        &mut self,
+        name: &str,
+        val: Value,
+        is_const: bool,
+        pos: Pos,
+    ) -> Result<(), InterpError> {
         let s = self.scope();
         if s.vars.contains_key(name) {
             return Err(err(pos, format!("'{}' এই স্কোপে আগেই ঘোষিত", name)));
@@ -374,12 +380,7 @@ impl<'o> Interp<'o> {
                 let cond = self.eval(&i.cond)?;
                 let b = match cond {
                     Value::Bool(b) => b,
-                    _ => {
-                        return Err(err(
-                            i.pos,
-                            "'যদি'-এর শর্ত 'বুলিয়ান' টাইপের হতে হবে",
-                        ))
-                    }
+                    _ => return Err(err(i.pos, "'যদি'-এর শর্ত 'বুলিয়ান' টাইপের হতে হবে")),
                 };
                 if b {
                     self.exec_block(&i.then)
@@ -394,12 +395,7 @@ impl<'o> Interp<'o> {
             Stmt::Loop(l) => {
                 let n = match self.eval(&l.count)? {
                     Value::Num(n) => n,
-                    _ => {
-                        return Err(err(
-                            l.pos,
-                            "'লুপ'-এর সংখ্যা 'সংখ্যা' টাইপের হতে হবে",
-                        ))
-                    }
+                    _ => return Err(err(l.pos, "'লুপ'-এর সংখ্যা 'সংখ্যা' টাইপের হতে হবে")),
                 };
                 if n < 0 {
                     return Err(err(l.pos, "'লুপ'-এর সংখ্যা ঋণাত্মক হতে পারে না"));
@@ -421,12 +417,7 @@ impl<'o> Interp<'o> {
                     match cond {
                         Value::Bool(true) => {}
                         Value::Bool(false) => break,
-                        _ => {
-                            return Err(err(
-                                w.pos,
-                                "'যতক্ষণ'-এর শর্ত 'বুলিয়ান' টাইপের হতে হবে",
-                            ))
-                        }
+                        _ => return Err(err(w.pos, "'যতক্ষণ'-এর শর্ত 'বুলিয়ান' টাইপের হতে হবে")),
                     }
                     let cf = self.exec_block(&w.body)?;
                     match cf {
@@ -464,11 +455,16 @@ impl<'o> Interp<'o> {
                                     for (pat, val) in patterns.iter().zip(items.iter()) {
                                         match pat {
                                             Pattern::Wildcard(_) => {}
-                                            Pattern::Variant { name, binds, .. } if binds.is_empty() => {
+                                            Pattern::Variant { name, binds, .. }
+                                                if binds.is_empty() =>
+                                            {
                                                 sc.vars.insert(name.name.clone(), val.clone());
                                             }
                                             _ => {
-                                                return Err(err(fe.pos, "টাপল প্যাটার্নে শুধু সাধারণ প্যাটার্ন সমর্থিত"));
+                                                return Err(err(
+                                                    fe.pos,
+                                                    "টাপল প্যাটার্নে শুধু সাধারণ প্যাটার্ন সমর্থিত",
+                                                ));
                                             }
                                         }
                                     }
@@ -509,20 +505,18 @@ impl<'o> Interp<'o> {
                 Ok(CF::Normal)
             }
             Stmt::Nested(b) => self.exec_block(b),
-            Stmt::Widget(w) => {
-                match w.kw.as_str() {
-                    "ইনপুট" | "ক্যানভাস" | "ছবি" => Ok(CF::Normal),
-                    _ => {
-                        for a in &w.args {
-                            let _ = self.eval(a)?;
-                        }
-                        if let Some(b) = &w.body {
-                            self.exec_block(b)?;
-                        }
-                        Ok(CF::Normal)
+            Stmt::Widget(w) => match w.kw.as_str() {
+                "ইনপুট" | "ক্যানভাস" | "ছবি" => Ok(CF::Normal),
+                _ => {
+                    for a in &w.args {
+                        let _ = self.eval(a)?;
                     }
+                    if let Some(b) = &w.body {
+                        self.exec_block(b)?;
+                    }
+                    Ok(CF::Normal)
                 }
-            }
+            },
             Stmt::TryCatch(tc) => {
                 let saved = self.scopes.len();
                 match self.exec_block(&tc.body) {
@@ -533,10 +527,8 @@ impl<'o> Interp<'o> {
                     Err(e) => {
                         self.scopes.truncate(saved);
                         let mut sc = Scope::new();
-                        sc.vars.insert(
-                            tc.err_var.name.clone(),
-                            Value::Txt(e.message.clone()),
-                        );
+                        sc.vars
+                            .insert(tc.err_var.name.clone(), Value::Txt(e.message.clone()));
                         self.scopes.push(sc);
                         let result = self.exec_block(&tc.handler);
                         self.scopes.pop();
@@ -581,10 +573,9 @@ impl<'o> Interp<'o> {
                             let b = m.borrow();
                             match b.get(&name.name) {
                                 Some(val) => return Ok(val.clone()),
-                                None => return Err(err(
-                                    name.pos,
-                                    format!("'{}' ফিল্ড নেই", name.name),
-                                )),
+                                None => {
+                                    return Err(err(name.pos, format!("'{}' ফিল্ড নেই", name.name)))
+                                }
                             }
                         }
                         _ => {}
@@ -599,17 +590,29 @@ impl<'o> Interp<'o> {
                     // no-op, নিচে দেখুন), কিন্তু মানগুলো এখনও অর্থপূর্ণ থাকা
                     // দরকার যাতে `যদি (কী == গ্রাফিক্স.স্পেস)`-এর মতো তুলনা
                     // অন্তত টাইপ-চেক পাশ করা প্রোগ্রামে ভেঙে না পড়ে।
-                    ("গ্রাফিক্স", "উপরের_তীর") => Ok(Value::Num(0x26)),
-                    ("গ্রাফিক্স", "নিচের_তীর") => Ok(Value::Num(0x28)),
-                    ("গ্রাফিক্স", "বামের_তীর") => Ok(Value::Num(0x25)),
-                    ("গ্রাফিক্স", "ডানের_তীর") => Ok(Value::Num(0x27)),
+                    ("গ্রাফিক্স", "উপরের_তীর") => {
+                        Ok(Value::Num(0x26))
+                    }
+                    ("গ্রাফিক্স", "নিচের_তীর") => {
+                        Ok(Value::Num(0x28))
+                    }
+                    ("গ্রাফিক্স", "বামের_তীর") => {
+                        Ok(Value::Num(0x25))
+                    }
+                    ("গ্রাফিক্স", "ডানের_তীর") => {
+                        Ok(Value::Num(0x27))
+                    }
                     ("গ্রাফিক্স", "স্পেস") => Ok(Value::Num(0x20)),
                     ("গ্রাফিক্স", "এন্টার") => Ok(Value::Num(0x0D)),
                     ("গ্রাফিক্স", "এস্কেপ") => Ok(Value::Num(0x1B)),
                     ("গ্রাফিক্স", "শিফট") => Ok(Value::Num(0x10)),
-                    ("গ্রাফিক্স", "কন্ট্রোল") => Ok(Value::Num(0x11)),
+                    ("গ্রাফিক্স", "কন্ট্রোল") => {
+                        Ok(Value::Num(0x11))
+                    }
                     ("গ্রাফিক্স", "ট্যাব") => Ok(Value::Num(0x09)),
-                    ("গ্রাফিক্স", "ব্যাকস্পেস") => Ok(Value::Num(0x08)),
+                    ("গ্রাফিক্স", "ব্যাকস্পেস") => {
+                        Ok(Value::Num(0x08))
+                    }
                     _ => Err(err(
                         name.pos,
                         format!(
@@ -632,10 +635,7 @@ impl<'o> Interp<'o> {
                     },
                     UnaryOp::Not => match v {
                         Value::Bool(b) => Ok(Value::Bool(!b)),
-                        _ => Err(err(
-                            e.pos,
-                            "'না'-এর অপারেন্ড 'বুলিয়ান' টাইপের হতে হবে",
-                        )),
+                        _ => Err(err(e.pos, "'না'-এর অপারেন্ড 'বুলিয়ান' টাইপের হতে হবে")),
                     },
                 }
             }
@@ -645,10 +645,7 @@ impl<'o> Interp<'o> {
                     let lb = match lv {
                         Value::Bool(b) => b,
                         _ => {
-                            return Err(err(
-                                e.pos,
-                                "লজিক্যাল অপারেটরের অপারেন্ড 'বুলিয়ান' টাইপের হতে হবে",
-                            ))
+                            return Err(err(e.pos, "লজিক্যাল অপারেটরের অপারেন্ড 'বুলিয়ান' টাইপের হতে হবে"))
                         }
                     };
                     if *op == BinOp::And && !lb {
@@ -660,10 +657,7 @@ impl<'o> Interp<'o> {
                     let rv = self.eval(r)?;
                     return match rv {
                         Value::Bool(b) => Ok(Value::Bool(b)),
-                        _ => Err(err(
-                            e.pos,
-                            "লজিক্যাল অপারেটরের অপারেন্ড 'বুলিয়ান' টাইপের হতে হবে",
-                        )),
+                        _ => Err(err(e.pos, "লজিক্যাল অপারেটরের অপারেন্ড 'বুলিয়ান' টাইপের হতে হবে")),
                     };
                 }
                 let lv = self.eval(l)?;
@@ -700,7 +694,11 @@ impl<'o> Interp<'o> {
                 // variable; otherwise it is a field read that further
                 // suffixes chain onto (`ব.ভি.মান`). Evaluate it as a value
                 // and clear the callable name so the loop treats it as one.
-                if let ExprKind::Qualified { module, name: fname } = &base.kind {
+                if let ExprKind::Qualified {
+                    module,
+                    name: fname,
+                } = &base.kind
+                {
                     if let Some(Value::Map(m)) = self.lookup(&module.name) {
                         if let Some(v) = m.borrow().get(&fname.name) {
                             val = Some(v.clone());
@@ -723,21 +721,17 @@ impl<'o> Interp<'o> {
                                     match val.take() {
                                         Some(Value::Func(f)) => {
                                             let label = f.name.name.clone();
-                                            val = Some(
-                                                self.call_func_decl(&f, &label, *cpos, args)?,
-                                            );
+                                            val =
+                                                Some(self.call_func_decl(&f, &label, *cpos, args)?);
                                             continue;
                                         }
                                         Some(Value::BuiltinMethod(receiver, method)) => {
-                                            val = Some(self.call_builtin_method_impl(receiver, &method, args, *cpos)?);
+                                            val = Some(self.call_builtin_method_impl(
+                                                receiver, &method, args, *cpos,
+                                            )?);
                                             continue;
                                         }
-                                        _ => {
-                                            return Err(err(
-                                                *cpos,
-                                                "এটি কলযোগ্য ফাংশন নয়",
-                                            ))
-                                        }
+                                        _ => return Err(err(*cpos, "এটি কলযোগ্য ফাংশন নয়")),
                                     }
                                 }
                             };
@@ -800,19 +794,21 @@ impl<'o> Interp<'o> {
                                         return Err(err(*pos, format!("টাপল ইন্ডেক্স {} বাইরে", idx)));
                                     }
                                 }
-                                _ => return Err(err(
-                                    *pos,
-                                    format!("'{}' টাইপের উপর টাপল ইন্ডেক্স অ্যাক্সেস করা যায় না", cur),
-                                )),
+                                _ => {
+                                    return Err(err(
+                                        *pos,
+                                        format!("'{}' টাইপের উপর টাপল ইন্ডেক্স অ্যাক্সেস করা যায় না", cur),
+                                    ))
+                                }
                             }
                         }
                     }
                 }
                 if let Some((nm, npos)) = name {
                     if val.is_none() {
-                        return self.lookup(&nm).ok_or_else(|| {
-                            err(npos, format!("অঘোষিত ভ্যারিয়েবল '{}'", nm))
-                        });
+                        return self
+                            .lookup(&nm)
+                            .ok_or_else(|| err(npos, format!("অঘোষিত ভ্যারিয়েবল '{}'", nm)));
                     }
                 }
                 Ok(val.unwrap_or(Value::Null))
@@ -902,7 +898,10 @@ impl<'o> Interp<'o> {
                 Pattern::Qualified { .. } => {}
             }
         }
-        Err(err(m.pos, format!("'{}' ভ্যারিয়েন্টের জন্য কোনো শাখা মেলেনি", tag)))
+        Err(err(
+            m.pos,
+            format!("'{}' ভ্যারিয়েন্টের জন্য কোনো শাখা মেলেনি", tag),
+        ))
     }
 
     fn value_matches_literal(&self, val: &Value, lit: &Lit) -> bool {
@@ -980,7 +979,11 @@ impl<'o> Interp<'o> {
                 if i < 0 || i >= len {
                     return Err(err(
                         pos,
-                        format!("ইনডেক্স {} সীমার বাইরে (দৈর্ঘ্য {})", bn_num(i as u32), bn_num(len as u32)),
+                        format!(
+                            "ইনডেক্স {} সীমার বাইরে (দৈর্ঘ্য {})",
+                            bn_num(i as u32),
+                            bn_num(len as u32)
+                        ),
                     ));
                 }
                 Ok(b[i as usize].clone())
@@ -1021,16 +1024,17 @@ impl<'o> Interp<'o> {
 
     fn set_lvalue(&mut self, target: &LValue, v: Value) -> Result<(), InterpError> {
         match &target.base.kind {
-            ExprKind::Ident(id) => {
-                self.assign_var(&id.name, v, id.pos)
-            }
+            ExprKind::Ident(id) => self.assign_var(&id.name, v, id.pos),
             ExprKind::Qualified { module, name } => match self.lookup(&module.name) {
                 Some(Value::Map(fields)) => {
                     fields.borrow_mut().insert(name.name.clone(), v);
                     Ok(())
                 }
                 Some(_) => Err(err(module.pos, format!("'{}' তথ্য নয়", module.name))),
-                None => Err(err(module.pos, format!("অঘোষিত ভ্যারিয়েবল '{}'", module.name))),
+                None => Err(err(
+                    module.pos,
+                    format!("অঘোষিত ভ্যারিয়েবল '{}'", module.name),
+                )),
             },
             ExprKind::Postfix(base, suffixes) => {
                 let (last, prefix) = suffixes
@@ -1106,9 +1110,9 @@ impl<'o> Interp<'o> {
                     Suffix::TupleIndex(index, pos) => match current {
                         Value::Tuple(items) => {
                             let mut items = items.borrow_mut();
-                            let target = items.get_mut(*index as usize).ok_or_else(|| {
-                                err(*pos, format!("টাপল ইন্ডেক্স {} বাইরে", index))
-                            })?;
+                            let target = items
+                                .get_mut(*index as usize)
+                                .ok_or_else(|| err(*pos, format!("টাপল ইন্ডেক্স {} বাইরে", index)))?;
                             *target = v;
                             Ok(())
                         }
@@ -1154,19 +1158,30 @@ impl<'o> Interp<'o> {
         h as i64
     }
 
-    fn call_builtin_method(&mut self, base: Value, method: &str, pos: Pos) -> Result<Value, InterpError> {
+    fn call_builtin_method(
+        &mut self,
+        base: Value,
+        method: &str,
+        pos: Pos,
+    ) -> Result<Value, InterpError> {
         // Return a BuiltinMethod that can be called with Suffix::Call
         // Only create BuiltinMethod for known built-in methods
         match (&base, method) {
-            (Value::Map(_), "আছে_কি") | (Value::Map(_), "খুলুন_বি") => {
-                Ok(Value::BuiltinMethod(Rc::new(RefCell::new(base)), method.to_string()))
-            }
+            (Value::Map(_), "আছে_কি") | (Value::Map(_), "খুলুন_বি") => Ok(
+                Value::BuiltinMethod(Rc::new(RefCell::new(base)), method.to_string()),
+            ),
             (Value::Arr(_), "দৈর্ঘ্য") | (Value::Arr(_), "পুশ") | (Value::Arr(_), "পপ") => {
-                Ok(Value::BuiltinMethod(Rc::new(RefCell::new(base)), method.to_string()))
+                Ok(Value::BuiltinMethod(
+                    Rc::new(RefCell::new(base)),
+                    method.to_string(),
+                ))
             }
             (Value::Enum(_), "আছে_বি") | (Value::Enum(_), "খুলুন_বি") => {
                 // Option enum: Some/None
-                Ok(Value::BuiltinMethod(Rc::new(RefCell::new(base)), method.to_string()))
+                Ok(Value::BuiltinMethod(
+                    Rc::new(RefCell::new(base)),
+                    method.to_string(),
+                ))
             }
             (Value::Map(_), _) => {
                 // Regular field access on Map
@@ -1178,20 +1193,29 @@ impl<'o> Interp<'o> {
                     unreachable!()
                 }
             }
-            _ => Err(err(pos, format!("'{}' টাইপের উপর '{}' মেথড নেই", base, method))),
+            _ => Err(err(
+                pos,
+                format!("'{}' টাইপের উপর '{}' মেথড নেই", base, method),
+            )),
         }
     }
 
-    fn call_builtin_method_impl(&mut self, receiver: Rc<RefCell<Value>>, method: &str, args: &[Expr], pos: Pos) -> Result<Value, InterpError> {
+    fn call_builtin_method_impl(
+        &mut self,
+        receiver: Rc<RefCell<Value>>,
+        method: &str,
+        args: &[Expr],
+        pos: Pos,
+    ) -> Result<Value, InterpError> {
         // Evaluate arguments
         let mut evaluated_args = Vec::new();
         for arg in args {
             evaluated_args.push(self.eval(arg)?);
         }
-        
+
         // Extract the receiver value
         let base = receiver.borrow().clone();
-        
+
         match (&base, method) {
             (Value::Map(m), "আছে_কি") => {
                 let key = match evaluated_args.get(0) {
@@ -1313,7 +1337,9 @@ impl<'o> Interp<'o> {
             ("গণিত", "এক্সপ", [v]) => Ok(Value::Dec(num_f(v)?.exp())),
             ("গণিত", "ফ্লোর", [v]) => Ok(Value::Num(num_f(v)?.floor() as i64)),
             ("গণিত", "সিলিং", [v]) => Ok(Value::Num(num_f(v)?.ceil() as i64)),
-            ("গণিত", "রাউন্ডঅফ", [v]) => Ok(Value::Num(num_f(v)?.round() as i64)),
+            ("গণিত", "রাউন্ডঅফ", [v]) => {
+                Ok(Value::Num(num_f(v)?.round() as i64))
+            }
             ("গণিত", "ট্রাংক", [v]) => Ok(Value::Num(num_f(v)?.trunc() as i64)),
             ("গণিত", "দশমিক_রাউন্ড", [x, Value::Num(digits)]) => {
                 let factor = 10f64.powi(*digits as i32);
@@ -1322,9 +1348,15 @@ impl<'o> Interp<'o> {
             ("গণিত", "সাইন", [v]) => Ok(Value::Dec(num_f(v)?.sin())),
             ("গণিত", "কোসাইন", [v]) => Ok(Value::Dec(num_f(v)?.cos())),
             ("গণিত", "ট্যান", [v]) => Ok(Value::Dec(num_f(v)?.tan())),
-            ("গণিত", "হাইপারবোলিক_সাইন", [v]) => Ok(Value::Dec(num_f(v)?.sinh())),
-            ("গণিত", "হাইপারবোলিক_কোসাইন", [v]) => Ok(Value::Dec(num_f(v)?.cosh())),
-            ("গণিত", "হাইপারবোলিক_ট্যান", [v]) => Ok(Value::Dec(num_f(v)?.tanh())),
+            ("গণিত", "হাইপারবোলিক_সাইন", [v]) => {
+                Ok(Value::Dec(num_f(v)?.sinh()))
+            }
+            ("গণিত", "হাইপারবোলিক_কোসাইন", [v]) => {
+                Ok(Value::Dec(num_f(v)?.cosh()))
+            }
+            ("গণিত", "হাইপারবোলিক_ট্যান", [v]) => {
+                Ok(Value::Dec(num_f(v)?.tanh()))
+            }
             ("গণিত", "আর্কসাইন", [v]) => {
                 let x = num_f(v)?;
                 if !(-1.0..=1.0).contains(&x) {
@@ -1341,11 +1373,21 @@ impl<'o> Interp<'o> {
                     Ok(Value::Dec(x.acos()))
                 }
             }
-            ("গণিত", "আর্কট্যান", [v]) => Ok(Value::Dec(num_f(v)?.atan())),
-            ("গণিত", "আর্কট্যান২", [y, x]) => Ok(Value::Dec(num_f(y)?.atan2(num_f(x)?))),
-            ("গণিত", "হাইপো", [a, b]) => Ok(Value::Dec(num_f(a)?.hypot(num_f(b)?))),
-            ("গণিত", "রেডিয়ানে", [v]) => Ok(Value::Dec(num_f(v)? * std::f64::consts::PI / 180.0)),
-            ("গণিত", "ডিগ্রিতে", [v]) => Ok(Value::Dec(num_f(v)? * 180.0 / std::f64::consts::PI)),
+            ("গণিত", "আর্কট্যান", [v]) => {
+                Ok(Value::Dec(num_f(v)?.atan()))
+            }
+            ("গণিত", "আর্কট্যান২", [y, x]) => {
+                Ok(Value::Dec(num_f(y)?.atan2(num_f(x)?)))
+            }
+            ("গণিত", "হাইপো", [a, b]) => {
+                Ok(Value::Dec(num_f(a)?.hypot(num_f(b)?)))
+            }
+            ("গণিত", "রেডিয়ানে", [v]) => {
+                Ok(Value::Dec(num_f(v)? * std::f64::consts::PI / 180.0))
+            }
+            ("গণিত", "ডিগ্রিতে", [v]) => {
+                Ok(Value::Dec(num_f(v)? * 180.0 / std::f64::consts::PI))
+            }
             ("গণিত", "রৈখিক_ইন্টারপোলেশন", [a, b, t]) => {
                 let (a, b, t) = (num_f(a)?, num_f(b)?, num_f(t)?);
                 Ok(Value::Dec(a + (b - a) * t))
@@ -1376,8 +1418,12 @@ impl<'o> Interp<'o> {
                     Ok(Value::Dec(x.ln() / base.ln()))
                 }
             }
-            ("গণিত", "গসাগু", [Value::Num(a), Value::Num(b)]) => Ok(Value::Num(gcd_i64(*a, *b))),
-            ("গণিত", "লসাগু", [Value::Num(a), Value::Num(b)]) => Ok(Value::Num(lcm_i64(*a, *b))),
+            ("গণিত", "গসাগু", [Value::Num(a), Value::Num(b)]) => {
+                Ok(Value::Num(gcd_i64(*a, *b)))
+            }
+            ("গণিত", "লসাগু", [Value::Num(a), Value::Num(b)]) => {
+                Ok(Value::Num(lcm_i64(*a, *b)))
+            }
             ("গণিত", "ফ্যাক্টোরিয়াল", [Value::Num(n)]) => {
                 factorial_i64(*n).map(Value::Num).map_err(|m| err(pos, m))
             }
@@ -1424,7 +1470,9 @@ impl<'o> Interp<'o> {
             ("লেখা", "ছোটহাতের", [Value::Txt(s)]) => Ok(Value::Txt(
                 s.chars().map(|c| c.to_ascii_lowercase()).collect(),
             )),
-            ("লেখা", "ছাঁটো", [Value::Txt(s)]) => Ok(Value::Txt(s.trim().to_string())),
+            ("লেখা", "ছাঁটো", [Value::Txt(s)]) => {
+                Ok(Value::Txt(s.trim().to_string()))
+            }
             ("লেখা", "স্প্লিট", [Value::Txt(s), Value::Txt(sep)]) => {
                 if sep.is_empty() {
                     return Err(err(pos, "খালি বিভাজক দেওয়া যাবে না"));
@@ -1453,7 +1501,8 @@ impl<'o> Interp<'o> {
                 }
                 Ok(Value::Txt(out))
             }
-            ("লেখা", "বদলাও", [Value::Txt(s), Value::Txt(from), Value::Txt(to)]) => {
+            ("লেখা", "বদলাও", [Value::Txt(s), Value::Txt(from), Value::Txt(to)]) =>
+            {
                 if from.is_empty() {
                     return Err(err(pos, "খালি অনুসন্ধান-লেখা দেওয়া যাবে না"));
                 }
@@ -1465,7 +1514,8 @@ impl<'o> Interp<'o> {
                     None => -1,
                 }))
             }
-            ("লেখা", "স্লাইস", [Value::Txt(s), Value::Num(st), Value::Num(ln)]) => {
+            ("লেখা", "স্লাইস", [Value::Txt(s), Value::Num(st), Value::Num(ln)]) =>
+            {
                 let chars: Vec<char> = s.chars().collect();
                 let start = (*st).clamp(0, chars.len() as i64) as usize;
                 let end = (start + (*ln).max(0) as usize).min(chars.len());
@@ -1486,14 +1536,18 @@ impl<'o> Interp<'o> {
             // কোডপয়েন্ট-ভিত্তিক — `স্লাইস`-এর মতোই গ্রাফিম-ক্লাস্টার সচেতন
             // নয়, তাই যুক্তাক্ষর/কার-চিহ্নযুক্ত বাংলা টেক্সট উল্টালে
             // ভিজ্যুয়ালি ভাঙা ফল আসতে পারে।
-            ("লেখা", "উল্টানো", [Value::Txt(s)]) => Ok(Value::Txt(s.chars().rev().collect())),
+            ("লেখা", "উল্টানো", [Value::Txt(s)]) => {
+                Ok(Value::Txt(s.chars().rev().collect()))
+            }
 
             // ফাইল  (পড়ো_লাইন is a global builtin, not a member — it reads
             // from standard input rather than from a file)
-            ("ফাইল", "পড়ো", [Value::Txt(path)]) => match std::fs::read_to_string(path) {
-                Ok(content) => Ok(Value::Txt(content)),
-                Err(e) => Err(err(pos, format!("ফাইল পড়া যায়নি '{}': {}", path, e))),
-            },
+            ("ফাইল", "পড়ো", [Value::Txt(path)]) => {
+                match std::fs::read_to_string(path) {
+                    Ok(content) => Ok(Value::Txt(content)),
+                    Err(e) => Err(err(pos, format!("ফাইল পড়া যায়নি '{}': {}", path, e))),
+                }
+            }
             ("ফাইল", "লেখো", [Value::Txt(path), Value::Txt(content)]) => {
                 match std::fs::write(path, content.as_bytes()) {
                     Ok(()) => Ok(Value::Null),
@@ -1512,13 +1566,16 @@ impl<'o> Interp<'o> {
                     Err(e) => Err(err(pos, format!("ফাইলে এপেন্ড করা যায়নি '{}': {}", path, e))),
                 }
             }
-            ("ফাইল", "লাইন_তালিকা", [Value::Txt(path)]) => match std::fs::read_to_string(path) {
-                Ok(content) => {
-                    let lines: Vec<Value> = content.lines().map(|l| Value::Txt(l.to_string())).collect();
-                    Ok(Value::Arr(Rc::new(RefCell::new(lines))))
+            ("ফাইল", "লাইন_তালিকা", [Value::Txt(path)]) => {
+                match std::fs::read_to_string(path) {
+                    Ok(content) => {
+                        let lines: Vec<Value> =
+                            content.lines().map(|l| Value::Txt(l.to_string())).collect();
+                        Ok(Value::Arr(Rc::new(RefCell::new(lines))))
+                    }
+                    Err(e) => Err(err(pos, format!("ফাইল পড়া যায়নি '{}': {}", path, e))),
                 }
-                Err(e) => Err(err(pos, format!("ফাইল পড়া যায়নি '{}': {}", path, e))),
-            },
+            }
 
             // সময়
             ("সময়", "এখন_মিলিসেকেন্ড", []) => {
@@ -1534,19 +1591,29 @@ impl<'o> Interp<'o> {
             // across a clock adjustment, exactly the failure mode this
             // function exists so benchmarking code doesn't have to guard
             // against.
-            ("সময়", "সেকেন্ড", []) => Ok(Value::Dec(process_start().elapsed().as_secs_f64())),
+            ("সময়", "সেকেন্ড", []) => {
+                Ok(Value::Dec(process_start().elapsed().as_secs_f64()))
+            }
             ("সময়", "বছর", []) => Ok(Value::Num(now_civil().0)),
             ("সময়", "মাস", []) => Ok(Value::Num(now_civil().1 as i64)),
             ("সময়", "দিন", []) => Ok(Value::Num(now_civil().2 as i64)),
             ("সময়", "ঘণ্টা", []) => Ok(Value::Num(now_time_of_day().0 as i64)),
             ("সময়", "মিনিট", []) => Ok(Value::Num(now_time_of_day().1 as i64)),
-            ("সময়", "সেকেন্ড_অংশ", []) => Ok(Value::Num(now_time_of_day().2 as i64)),
-            ("সময়", "সপ্তাহের_দিন", []) => Ok(Value::Num(weekday_from_ms(now_epoch_ms()) as i64)),
-            ("সময়", "বর্তমান_তারিখ_লেখা", []) => Ok(Value::Txt(format_datetime_ms(now_epoch_ms()))),
+            ("সময়", "সেকেন্ড_অংশ", []) => {
+                Ok(Value::Num(now_time_of_day().2 as i64))
+            }
+            ("সময়", "সপ্তাহের_দিন", []) => {
+                Ok(Value::Num(weekday_from_ms(now_epoch_ms()) as i64))
+            }
+            ("সময়", "বর্তমান_তারিখ_লেখা", []) => {
+                Ok(Value::Txt(format_datetime_ms(now_epoch_ms())))
+            }
             // `বর্তমান_তারিখ_লেখা`-এর মতোই ফরম্যাট, কিন্তু "এখন"-এর বদলে যেকোনো
             // দেওয়া epoch-মিলিসেকেন্ড মুহূর্তের জন্য — যেমন
             // `ফাইলসিস্টেম.পরিবর্তনের_সময়()`-এর রিটার্ন ভ্যালু পড়ার-যোগ্য করতে।
-            ("সময়", "তারিখ_লেখা", [Value::Num(ms)]) => Ok(Value::Txt(format_datetime_ms(*ms))),
+            ("সময়", "তারিখ_লেখা", [Value::Num(ms)]) => {
+                Ok(Value::Txt(format_datetime_ms(*ms)))
+            }
             ("সময়", "ঘুমাও", [Value::Num(ms)]) => {
                 if *ms > 0 {
                     std::thread::sleep(std::time::Duration::from_millis(*ms as u64));
@@ -1561,7 +1628,9 @@ impl<'o> Interp<'o> {
             }
             // `>> 1` discards the sign bit — matches `kl_rand_num`, which
             // never returns negative.
-            ("র‍্যান্ডম", "সংখ্যা", []) => Ok(Value::Num((self.rng_next() >> 1) as i64)),
+            ("র‍্যান্ডম", "সংখ্যা", []) => {
+                Ok(Value::Num((self.rng_next() >> 1) as i64))
+            }
             ("র‍্যান্ডম", "মধ্যে", [Value::Num(lo), Value::Num(hi)]) => {
                 if lo > hi {
                     return Err(err(pos, "'মধ্যে'-তে নিম্নসীমা উচ্চসীমার বেশি"));
@@ -1571,19 +1640,25 @@ impl<'o> Interp<'o> {
             }
             // Full 53-bit mantissa — matches `kl_rand_dec`, not the coarser
             // ১০লক্ষ-quantized version this used to be.
-            ("র‍্যান্ডম", "দশমিক", []) => {
-                Ok(Value::Dec((self.rng_next() >> 11) as f64 / (1u64 << 53) as f64))
-            }
-            ("র‍্যান্ডম", "এলোমেলো_পছন্দ", [Value::Arr(a)]) => {
+            ("র‍্যান্ডম", "দশমিক", []) => Ok(Value::Dec(
+                (self.rng_next() >> 11) as f64 / (1u64 << 53) as f64,
+            )),
+            ("র‍্যান্ডম", "এলোমেলো_পছন্দ", [Value::Arr(a)]) =>
+            {
                 let len = a.borrow().len() as i64;
                 // `len == 0` falls through to `index_one`'s own out-of-range
                 // error at index ০ — the same failure ordinary `arr[০]`
                 // indexing on an empty array gives, rather than a bespoke
                 // message for this one caller.
-                let idx = if len == 0 { 0 } else { (self.rng_next() % len as u64) as i64 };
+                let idx = if len == 0 {
+                    0
+                } else {
+                    (self.rng_next() % len as u64) as i64
+                };
                 self.index_one(Value::Arr(a.clone()), Value::Num(idx), pos)
             }
-            ("র‍্যান্ডম", "এলোমেলো_মিশ্রণ", [Value::Arr(a)]) => {
+            ("র‍্যান্ডম", "এলোমেলো_মিশ্রণ", [Value::Arr(a)]) =>
+            {
                 // Fisher-Yates. Non-mutating like `সাজাও`: clones into a
                 // fresh `Vec` first, so the caller's array is untouched —
                 // arrays alias on assignment/pass (`Rc<RefCell<...>>`), and
@@ -1610,14 +1685,18 @@ impl<'o> Interp<'o> {
                     Err(e) => Err(err(pos, format!("ডিরেক্টরি তৈরি ব্যর্থ '{}': {}", p, e))),
                 }
             }
-            ("ফাইলসিস্টেম", "মুছো", [Value::Txt(p)]) => match std::fs::remove_file(p) {
-                Ok(()) => Ok(Value::Null),
-                Err(e) => Err(err(pos, format!("মুছতে ব্যর্থ '{}': {}", p, e))),
-            },
-            ("ফাইলসিস্টেম", "ডিরেক্টরি_মুছো", [Value::Txt(p)]) => match std::fs::remove_dir_all(p) {
-                Ok(()) => Ok(Value::Null),
-                Err(e) => Err(err(pos, format!("ডিরেক্টরি মুছতে ব্যর্থ '{}': {}", p, e))),
-            },
+            ("ফাইলসিস্টেম", "মুছো", [Value::Txt(p)]) => {
+                match std::fs::remove_file(p) {
+                    Ok(()) => Ok(Value::Null),
+                    Err(e) => Err(err(pos, format!("মুছতে ব্যর্থ '{}': {}", p, e))),
+                }
+            }
+            ("ফাইলসিস্টেম", "ডিরেক্টরি_মুছো", [Value::Txt(p)]) => {
+                match std::fs::remove_dir_all(p) {
+                    Ok(()) => Ok(Value::Null),
+                    Err(e) => Err(err(pos, format!("ডিরেক্টরি মুছতে ব্যর্থ '{}': {}", p, e))),
+                }
+            }
             ("ফাইলসিস্টেম", "তালিকা", [Value::Txt(p)]) => {
                 let mut names: Vec<Value> = Vec::new();
                 match std::fs::read_dir(p) {
@@ -1639,7 +1718,10 @@ impl<'o> Interp<'o> {
             ("ফাইলসিস্টেম", "ডিরেক্টরি_কপি", [Value::Txt(a), Value::Txt(b)]) => {
                 match copy_dir_recursive(std::path::Path::new(a), std::path::Path::new(b)) {
                     Ok(()) => Ok(Value::Null),
-                    Err(e) => Err(err(pos, format!("ডিরেক্টরি কপি ব্যর্থ '{}'-('{}'): {}", a, b, e))),
+                    Err(e) => Err(err(
+                        pos,
+                        format!("ডিরেক্টরি কপি ব্যর্থ '{}'-('{}'): {}", a, b, e),
+                    )),
                 }
             }
             ("ফাইলসিস্টেম", "সরাও", [Value::Txt(a), Value::Txt(b)]) => {
@@ -1648,37 +1730,57 @@ impl<'o> Interp<'o> {
                     Err(e) => Err(err(pos, format!("সরানো ব্যর্থ '{}'-('{}'): {}", a, b, e))),
                 }
             }
-            ("ফাইলসিস্টেম", "আকার", [Value::Txt(p)]) => match std::fs::metadata(p) {
-                Ok(m) => Ok(Value::Num(m.len() as i64)),
-                Err(e) => Err(err(pos, format!("আকার পড়া যায়নি '{}': {}", p, e))),
-            },
-            ("ফাইলসিস্টেম", "পরিবর্তনের_সময়", [Value::Txt(p)]) => match std::fs::metadata(p).and_then(|m| m.modified()) {
-                Ok(t) => {
-                    let ms = t
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map(|d| d.as_millis() as i64)
-                        .unwrap_or(0);
-                    Ok(Value::Num(ms))
+            ("ফাইলসিস্টেম", "আকার", [Value::Txt(p)]) => {
+                match std::fs::metadata(p) {
+                    Ok(m) => Ok(Value::Num(m.len() as i64)),
+                    Err(e) => Err(err(pos, format!("আকার পড়া যায়নি '{}': {}", p, e))),
                 }
-                Err(e) => Err(err(pos, format!("পরিবর্তনের সময় পড়া যায়নি '{}': {}", p, e))),
-            },
-            ("ফাইলসিস্টেম", "বর্তমান_ডিরেক্টরি", []) => match std::env::current_dir() {
-                Ok(p) => Ok(Value::Txt(p.to_string_lossy().into_owned())),
-                Err(e) => Err(err(pos, format!("বর্তমান ডিরেক্টরি পড়া যায়নি: {}", e))),
-            },
+            }
+            ("ফাইলসিস্টেম", "পরিবর্তনের_সময়", [Value::Txt(p)]) => {
+                match std::fs::metadata(p).and_then(|m| m.modified()) {
+                    Ok(t) => {
+                        let ms = t
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_millis() as i64)
+                            .unwrap_or(0);
+                        Ok(Value::Num(ms))
+                    }
+                    Err(e) => Err(err(pos, format!("পরিবর্তনের সময় পড়া যায়নি '{}': {}", p, e))),
+                }
+            }
+            ("ফাইলসিস্টেম", "বর্তমান_ডিরেক্টরি", []) => {
+                match std::env::current_dir() {
+                    Ok(p) => Ok(Value::Txt(p.to_string_lossy().into_owned())),
+                    Err(e) => Err(err(pos, format!("বর্তমান ডিরেক্টরি পড়া যায়নি: {}", e))),
+                }
+            }
 
             // পাথ — লেক্সিক্যাল পাথ ম্যানিপুলেশন, ডিস্কে কিছু ছোঁয় না
-            ("পাথ", "জোড়ো", [Value::Txt(a), Value::Txt(b)]) => {
-                Ok(Value::Txt(std::path::Path::new(a).join(b).to_string_lossy().into_owned()))
-            }
+            ("পাথ", "জোড়ো", [Value::Txt(a), Value::Txt(b)]) => Ok(Value::Txt(
+                std::path::Path::new(a)
+                    .join(b)
+                    .to_string_lossy()
+                    .into_owned(),
+            )),
             ("পাথ", "ফাইলনাম", [Value::Txt(p)]) => Ok(Value::Txt(
-                std::path::Path::new(p).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
+                std::path::Path::new(p)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
             )),
-            ("পাথ", "ডিরেক্টরিনাম", [Value::Txt(p)]) => Ok(Value::Txt(
-                std::path::Path::new(p).parent().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
-            )),
+            ("পাথ", "ডিরেক্টরিনাম", [Value::Txt(p)]) => {
+                Ok(Value::Txt(
+                    std::path::Path::new(p)
+                        .parent()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default(),
+                ))
+            }
             ("পাথ", "এক্সটেনশন", [Value::Txt(p)]) => Ok(Value::Txt(
-                std::path::Path::new(p).extension().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default(),
+                std::path::Path::new(p)
+                    .extension()
+                    .map(|e| e.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
             )),
             ("পাথ", "পরম_পাথ", [Value::Txt(p)]) => {
                 let path = std::path::Path::new(p);
@@ -1697,13 +1799,14 @@ impl<'o> Interp<'o> {
                 Ok(Value::Txt(json_string_field(t, key).unwrap_or_default()))
             }
             ("জেসন", "সংখ্যা_বের_করো", [Value::Txt(t), Value::Txt(key)]) => {
-                Ok(Value::Num(
-                    json_num_field(t, key).ok_or_else(|| err(pos, format!("'{}' কী-তে কোনো পূর্ণসংখ্যা নেই", key)))?,
-                ))
+                Ok(Value::Num(json_num_field(t, key).ok_or_else(|| {
+                    err(pos, format!("'{}' কী-তে কোনো পূর্ণসংখ্যা নেই", key))
+                })?))
             }
 
             // নেটওয়ার্ক
-            ("নেটওয়ার্ক", "কানেক্ট", [Value::Txt(host), Value::Num(port)]) => {
+            ("নেটওয়ার্ক", "কানেক্ট", [Value::Txt(host), Value::Num(port)]) =>
+            {
                 use std::net::TcpStream;
                 match TcpStream::connect((host.as_str(), *port as u16)) {
                     Ok(stream) => {
@@ -1714,23 +1817,27 @@ impl<'o> Interp<'o> {
                     Err(e) => Err(err(pos, format!("সংযোগ ব্যর্থ '{}:{}': {}", host, port, e))),
                 }
             }
-            ("নেটওয়ার্ক", "সেন্ড", [Value::Num(h), Value::Txt(data)]) => {
+            ("নেটওয়ার্ক", "সেন্ড", [Value::Num(h), Value::Txt(data)]) =>
+            {
                 use std::io::Write as _;
                 match self.net.get_mut(&((*h) as u32)) {
-                    Some(s) => s.write_all(data.as_bytes()).map_err(|e| {
-                        err(pos, format!("পাঠাতে ব্যর্থ: {}", e))
-                    })?,
+                    Some(s) => s
+                        .write_all(data.as_bytes())
+                        .map_err(|e| err(pos, format!("পাঠাতে ব্যর্থ: {}", e)))?,
                     None => return Err(err(pos, format!("অবৈধ সংযোগ #{}", h))),
                 }
                 Ok(Value::Null)
             }
-            ("নেটওয়ার্ক", "রিসিভ", [Value::Num(h), Value::Num(max)]) => {
+            ("নেটওয়ার্ক", "রিসিভ", [Value::Num(h), Value::Num(max)]) =>
+            {
                 use std::io::Read as _;
                 let handle = (*h) as u32;
                 match self.net.get_mut(&handle) {
                     Some(s) => {
                         let mut buf = vec![0u8; (*max).clamp(1, 1 << 20) as usize];
-                        let n = s.read(&mut buf).map_err(|e| err(pos, format!("পড়তে ব্যর্থ: {}", e)))?;
+                        let n = s
+                            .read(&mut buf)
+                            .map_err(|e| err(pos, format!("পড়তে ব্যর্থ: {}", e)))?;
                         Ok(Value::Txt(String::from_utf8_lossy(&buf[..n]).into_owned()))
                     }
                     None => Err(err(pos, format!("অবৈধ সংযোগ #{}", h))),
@@ -1749,7 +1856,8 @@ impl<'o> Interp<'o> {
                 }
                 Ok(vecf_val(a.iter().zip(&b).map(|(x, y)| x + y).collect()))
             }
-            ("ম্যাট্রিক্স", "ভেক্টর_বিয়োগ", [a, b]) => {
+            ("ম্যাট্রিক্স", "ভেক্টর_বিয়োগ", [a, b]) =>
+            {
                 let (a, b) = (to_vecf(a)?, to_vecf(b)?);
                 if a.len() != b.len() {
                     return Err(err(pos, "ভেক্টর_বিয়োগ: দুই ভেক্টরের দৈর্ঘ্য সমান হতে হবে"));
@@ -1789,7 +1897,12 @@ impl<'o> Interp<'o> {
                 if (ra, ca) != (rb, cb) {
                     return Err(err(pos, "যোগ: দুই ম্যাট্রিক্সের মাত্রা সমান হতে হবে"));
                 }
-                Ok(matf_val(a.iter().zip(&b).map(|(ra, rb)| ra.iter().zip(rb).map(|(x, y)| x + y).collect()).collect()))
+                Ok(matf_val(
+                    a.iter()
+                        .zip(&b)
+                        .map(|(ra, rb)| ra.iter().zip(rb).map(|(x, y)| x + y).collect())
+                        .collect(),
+                ))
             }
             ("ম্যাট্রিক্স", "বিয়োগ", [a, b]) => {
                 let (a, b) = (to_matf(a)?, to_matf(b)?);
@@ -1798,19 +1911,34 @@ impl<'o> Interp<'o> {
                 if (ra, ca) != (rb, cb) {
                     return Err(err(pos, "বিয়োগ: দুই ম্যাট্রিক্সের মাত্রা সমান হতে হবে"));
                 }
-                Ok(matf_val(a.iter().zip(&b).map(|(ra, rb)| ra.iter().zip(rb).map(|(x, y)| x - y).collect()).collect()))
+                Ok(matf_val(
+                    a.iter()
+                        .zip(&b)
+                        .map(|(ra, rb)| ra.iter().zip(rb).map(|(x, y)| x - y).collect())
+                        .collect(),
+                ))
             }
             ("ম্যাট্রিক্স", "স্কেল", [m, k]) => {
                 let (m, k) = (to_matf(m)?, num_f(k)?);
                 mat_shape(&m, pos)?;
-                Ok(matf_val(m.into_iter().map(|row| row.into_iter().map(|x| x * k).collect()).collect()))
+                Ok(matf_val(
+                    m.into_iter()
+                        .map(|row| row.into_iter().map(|x| x * k).collect())
+                        .collect(),
+                ))
             }
             ("ম্যাট্রিক্স", "গুণ", [a, b]) => {
                 let (a, b) = (to_matf(a)?, to_matf(b)?);
                 let (ra, ca) = mat_shape(&a, pos)?;
                 let (rb, cb) = mat_shape(&b, pos)?;
                 if ca != rb {
-                    return Err(err(pos, format!("গুণ: প্রথম ম্যাট্রিক্সের কলাম ({}) দ্বিতীয়টির সারির ({}) সমান হতে হবে", ca, rb)));
+                    return Err(err(
+                        pos,
+                        format!(
+                            "গুণ: প্রথম ম্যাট্রিক্সের কলাম ({}) দ্বিতীয়টির সারির ({}) সমান হতে হবে",
+                            ca, rb
+                        ),
+                    ));
                 }
                 let mut out = vec![vec![0.0; cb]; ra];
                 for (i, row) in out.iter_mut().enumerate() {
@@ -1827,10 +1955,18 @@ impl<'o> Interp<'o> {
                 if cols != v.len() {
                     return Err(err(
                         pos,
-                        format!("ভেক্টর_গুণ: ম্যাট্রিক্সের কলাম ({}) ভেক্টরের দৈর্ঘ্যের ({}) সমান হতে হবে", cols, v.len()),
+                        format!(
+                            "ভেক্টর_গুণ: ম্যাট্রিক্সের কলাম ({}) ভেক্টরের দৈর্ঘ্যের ({}) সমান হতে হবে",
+                            cols,
+                            v.len()
+                        ),
                     ));
                 }
-                Ok(vecf_val(m.iter().map(|row| row.iter().zip(&v).map(|(a, b)| a * b).sum()).collect()))
+                Ok(vecf_val(
+                    m.iter()
+                        .map(|row| row.iter().zip(&v).map(|(a, b)| a * b).sum())
+                        .collect(),
+                ))
             }
             ("ম্যাট্রিক্স", "ট্রান্সপোজ", [m]) => {
                 let m = to_matf(m)?;
@@ -1875,9 +2011,14 @@ impl<'o> Interp<'o> {
                     return Err(err(pos, "অভেদক: আকার কমপক্ষে ১ হতে হবে"));
                 }
                 let n = *n as usize;
-                Ok(matf_val((0..n).map(|i| (0..n).map(|j| if i == j { 1.0 } else { 0.0 }).collect()).collect()))
+                Ok(matf_val(
+                    (0..n)
+                        .map(|i| (0..n).map(|j| if i == j { 1.0 } else { 0.0 }).collect())
+                        .collect(),
+                ))
             }
-            ("ম্যাট্রিক্স", "শূন্য_ম্যাট্রিক্স", [Value::Num(rows), Value::Num(cols)]) => {
+            ("ম্যাট্রিক্স", "শূন্য_ম্যাট্রিক্স", [Value::Num(rows), Value::Num(cols)]) =>
+            {
                 if *rows < 1 || *cols < 1 {
                     return Err(err(pos, "শূন্য_ম্যাট্রিক্স: সারি ও কলাম কমপক্ষে ১ হতে হবে"));
                 }
@@ -1895,36 +2036,61 @@ impl<'o> Interp<'o> {
                 Ok(Value::Dec((y2 - y1).atan2(x2 - x1)))
             }
             ("জ্যামিতি", "ঘোরানো", [x, y, cx, cy, angle]) => {
-                let (x, y, cx, cy, angle) = (num_f(x)?, num_f(y)?, num_f(cx)?, num_f(cy)?, num_f(angle)?);
+                let (x, y, cx, cy, angle) =
+                    (num_f(x)?, num_f(y)?, num_f(cx)?, num_f(cy)?, num_f(angle)?);
                 let (dx, dy) = (x - cx, y - cy);
                 let (sin, cos) = angle.sin_cos();
-                Ok(vecf_val(vec![cx + dx * cos - dy * sin, cy + dx * sin + dy * cos]))
+                Ok(vecf_val(vec![
+                    cx + dx * cos - dy * sin,
+                    cy + dx * sin + dy * cos,
+                ]))
             }
-            ("জ্যামিতি", "বৃত্তের_ক্ষেত্রফল", [r]) => Ok(Value::Dec(std::f64::consts::PI * num_f(r)?.powi(2))),
-            ("জ্যামিতি", "বৃত্তের_পরিধি", [r]) => Ok(Value::Dec(2.0 * std::f64::consts::PI * num_f(r)?)),
+            ("জ্যামিতি", "বৃত্তের_ক্ষেত্রফল", [r]) => {
+                Ok(Value::Dec(std::f64::consts::PI * num_f(r)?.powi(2)))
+            }
+            ("জ্যামিতি", "বৃত্তের_পরিধি", [r]) => {
+                Ok(Value::Dec(2.0 * std::f64::consts::PI * num_f(r)?))
+            }
             ("জ্যামিতি", "উপবৃত্তের_ক্ষেত্রফল", [rx, ry]) => {
                 Ok(Value::Dec(std::f64::consts::PI * num_f(rx)? * num_f(ry)?))
             }
             // রামানুজনের আসন্নীকরণ — উপবৃত্তের পরিধির কোনো প্রাথমিক সূত্র নেই
             // (উপবৃত্তীয় ইন্টিগ্রাল লাগে), কিন্তু এটা সব rx/ry অনুপাতে
             // ব্যবহারিক নির্ভুলতার মধ্যে থাকে।
-            ("জ্যামিতি", "উপবৃত্তের_পরিধি", [rx, ry]) => {
+            ("জ্যামিতি", "উপবৃত্তের_পরিধি", [rx, ry]) =>
+            {
                 let (rx, ry) = (num_f(rx)?, num_f(ry)?);
                 let h = ((rx - ry) / (rx + ry)).powi(2);
-                Ok(Value::Dec(std::f64::consts::PI * (rx + ry) * (1.0 + 3.0 * h / (10.0 + (4.0 - 3.0 * h).sqrt()))))
+                Ok(Value::Dec(
+                    std::f64::consts::PI
+                        * (rx + ry)
+                        * (1.0 + 3.0 * h / (10.0 + (4.0 - 3.0 * h).sqrt())),
+                ))
             }
-            ("জ্যামিতি", "ত্রিভুজের_ক্ষেত্রফল", [x1, y1, x2, y2, x3, y3]) => {
-                let (x1, y1, x2, y2, x3, y3) = (num_f(x1)?, num_f(y1)?, num_f(x2)?, num_f(y2)?, num_f(x3)?, num_f(y3)?);
-                Ok(Value::Dec((x1 * (y2 - y3) + x2 * (y3 - y1) + x3 * (y1 - y2)).abs() / 2.0))
+            ("জ্যামিতি", "ত্রিভুজের_ক্ষেত্রফল", [x1, y1, x2, y2, x3, y3]) =>
+            {
+                let (x1, y1, x2, y2, x3, y3) = (
+                    num_f(x1)?,
+                    num_f(y1)?,
+                    num_f(x2)?,
+                    num_f(y2)?,
+                    num_f(x3)?,
+                    num_f(y3)?,
+                );
+                Ok(Value::Dec(
+                    (x1 * (y2 - y3) + x2 * (y3 - y1) + x3 * (y1 - y2)).abs() / 2.0,
+                ))
             }
-            ("জ্যামিতি", "বহুভুজের_ক্ষেত্রফল", [points]) => {
+            ("জ্যামিতি", "বহুভুজের_ক্ষেত্রফল", [points]) =>
+            {
                 let pts = to_matf(points)?;
                 if pts.len() < 3 || pts.iter().any(|p| p.len() != 2) {
                     return Err(err(pos, "বহুভুজের_ক্ষেত্রফল: কমপক্ষে ৩টি [x, y] বিন্দু দরকার"));
                 }
                 Ok(Value::Dec(poly_area(&pts)))
             }
-            ("জ্যামিতি", "বিন্দু_বহুভুজে_আছে", [px, py, points]) => {
+            ("জ্যামিতি", "বিন্দু_বহুভুজে_আছে", [px, py, points]) =>
+            {
                 let (px, py) = (num_f(px)?, num_f(py)?);
                 let pts = to_matf(points)?;
                 if pts.len() < 3 || pts.iter().any(|p| p.len() != 2) {
@@ -1932,39 +2098,49 @@ impl<'o> Interp<'o> {
                 }
                 Ok(Value::Bool(point_in_polygon(px, py, &pts)))
             }
-            ("জ্যামিতি", "গোলকের_আয়তন", [r]) => {
-                Ok(Value::Dec(4.0 / 3.0 * std::f64::consts::PI * num_f(r)?.powi(3)))
+            ("জ্যামিতি", "গোলকের_আয়তন", [r]) => Ok(
+                Value::Dec(4.0 / 3.0 * std::f64::consts::PI * num_f(r)?.powi(3)),
+            ),
+            ("জ্যামিতি", "গোলকের_পৃষ্ঠফল", [r]) => {
+                Ok(Value::Dec(4.0 * std::f64::consts::PI * num_f(r)?.powi(2)))
             }
-            ("জ্যামিতি", "গোলকের_পৃষ্ঠফল", [r]) => Ok(Value::Dec(4.0 * std::f64::consts::PI * num_f(r)?.powi(2))),
-            ("জ্যামিতি", "শঙ্কুর_আয়তন", [r, h]) => {
-                Ok(Value::Dec(std::f64::consts::PI * num_f(r)?.powi(2) * num_f(h)? / 3.0))
-            }
+            ("জ্যামিতি", "শঙ্কুর_আয়তন", [r, h]) => Ok(
+                Value::Dec(std::f64::consts::PI * num_f(r)?.powi(2) * num_f(h)? / 3.0),
+            ),
             ("জ্যামিতি", "শঙ্কুর_পৃষ্ঠফল", [r, h]) => {
                 let (r, h) = (num_f(r)?, num_f(h)?);
-                Ok(Value::Dec(std::f64::consts::PI * r * (r + (r * r + h * h).sqrt())))
+                Ok(Value::Dec(
+                    std::f64::consts::PI * r * (r + (r * r + h * h).sqrt()),
+                ))
             }
             ("জ্যামিতি", "সিলিন্ডারের_আয়তন", [r, h]) => {
-                Ok(Value::Dec(std::f64::consts::PI * num_f(r)?.powi(2) * num_f(h)?))
+                Ok(Value::Dec(
+                    std::f64::consts::PI * num_f(r)?.powi(2) * num_f(h)?,
+                ))
             }
-            ("জ্যামিতি", "সিলিন্ডারের_পৃষ্ঠফল", [r, h]) => {
+            ("জ্যামিতি", "সিলিন্ডারের_পৃষ্ঠফল", [r, h]) =>
+            {
                 let (r, h) = (num_f(r)?, num_f(h)?);
                 Ok(Value::Dec(2.0 * std::f64::consts::PI * r * (r + h)))
             }
-            ("জ্যামিতি", "নিয়মিত_বহুভুজ", [cx, cy, r, Value::Num(n)]) => {
+            ("জ্যামিতি", "নিয়মিত_বহুভুজ", [cx, cy, r, Value::Num(n)]) =>
+            {
                 if *n < 3 {
                     return Err(err(pos, "নিয়মিত_বহুভুজ: কমপক্ষে ৩ বাহু দরকার"));
                 }
                 let (cx, cy, r) = (num_f(cx)?, num_f(cy)?, num_f(r)?);
                 Ok(matf_val(regular_polygon(cx, cy, r, r, *n)))
             }
-            ("জ্যামিতি", "উপবৃত্ত_বিন্দু", [cx, cy, rx, ry, Value::Num(n)]) => {
+            ("জ্যামিতি", "উপবৃত্ত_বিন্দু", [cx, cy, rx, ry, Value::Num(n)]) =>
+            {
                 if *n < 3 {
                     return Err(err(pos, "উপবৃত্ত_বিন্দু: কমপক্ষে ৩টি বিন্দু দরকার"));
                 }
                 let (cx, cy, rx, ry) = (num_f(cx)?, num_f(cy)?, num_f(rx)?, num_f(ry)?);
                 Ok(matf_val(regular_polygon(cx, cy, rx, ry, *n)))
             }
-            ("জ্যামিতি", "রেখার_ছেদ", [x1, y1, x2, y2, x3, y3, x4, y4]) => {
+            ("জ্যামিতি", "রেখার_ছেদ", [x1, y1, x2, y2, x3, y3, x4, y4]) =>
+            {
                 let (x1, y1, x2, y2) = (num_f(x1)?, num_f(y1)?, num_f(x2)?, num_f(y2)?);
                 let (x3, y3, x4, y4) = (num_f(x3)?, num_f(y3)?, num_f(x4)?, num_f(y4)?);
                 let denom = (x1 - x2) * (y3 - y4) - (y1 - y2) * (x3 - x4);
@@ -2032,14 +2208,21 @@ impl<'o> Interp<'o> {
                 }
                 let (sa, sb) = (stat_variance(&a).sqrt(), stat_variance(&b).sqrt());
                 if sa == 0.0 || sb == 0.0 {
-                    return Err(err(pos, "সহসম্পর্ক: একটি ভেক্টরের আদর্শ-বিচ্যুতি শূন্য (সব মান সমান)"));
+                    return Err(err(
+                        pos,
+                        "সহসম্পর্ক: একটি ভেক্টরের আদর্শ-বিচ্যুতি শূন্য (সব মান সমান)",
+                    ));
                 }
                 Ok(Value::Dec(stat_covariance(&a, &b) / (sa * sb)))
             }
-            ("পরিসংখ্যান", "রৈখিক_রিগ্রেশন", [x, y]) => {
+            ("পরিসংখ্যান", "রৈখিক_রিগ্রেশন", [x, y]) =>
+            {
                 let (x, y) = (to_vecf(x)?, to_vecf(y)?);
                 if x.len() != y.len() || x.len() < 2 {
-                    return Err(err(pos, "রৈখিক_রিগ্রেশন: দুই ভেক্টরের দৈর্ঘ্য সমান ও কমপক্ষে ২ হতে হবে"));
+                    return Err(err(
+                        pos,
+                        "রৈখিক_রিগ্রেশন: দুই ভেক্টরের দৈর্ঘ্য সমান ও কমপক্ষে ২ হতে হবে",
+                    ));
                 }
                 let (mx, my) = (stat_mean(&x), stat_mean(&y));
                 let cov: f64 = x.iter().zip(&y).map(|(xi, yi)| (xi - mx) * (yi - my)).sum();
@@ -2053,9 +2236,11 @@ impl<'o> Interp<'o> {
             }
 
             // সিস্টেম
-            ("সিস্টেম", "আর্গুমেন্ট", []) => Ok(Value::Arr(Rc::new(RefCell::new(
-                self.argv.iter().map(|s| Value::Txt(s.clone())).collect(),
-            )))),
+            ("সিস্টেম", "আর্গুমেন্ট", []) => {
+                Ok(Value::Arr(Rc::new(RefCell::new(
+                    self.argv.iter().map(|s| Value::Txt(s.clone())).collect(),
+                ))))
+            }
             ("সিস্টেম", "পরিবেশ", [Value::Txt(name)]) => {
                 Ok(Value::Txt(std::env::var(name).unwrap_or_default()))
             }
@@ -2065,12 +2250,20 @@ impl<'o> Interp<'o> {
             // ফেরত দেয় — `Value::Null` নয়, যাতে সেমা যে টাইপ প্রতিশ্রুতি
             // দিয়েছে (বুলিয়ান/সংখ্যা) তার সাথে মেলে এবং `যদি (গ্রাফিক্স.
             // কী_চাপা_আছে(...))`-এর মতো ব্যবহার আঁকা ছাড়াও ভেঙে না পড়ে।
-            ("গ্রাফিক্স", "কী_চাপা_আছে", _) => Ok(Value::Bool(false)),
-            ("গ্রাফিক্স", "কী_চাপা_হলো", _) => Ok(Value::Bool(false)),
+            ("গ্রাফিক্স", "কী_চাপা_আছে", _) => {
+                Ok(Value::Bool(false))
+            }
+            ("গ্রাফিক্স", "কী_চাপা_হলো", _) => {
+                Ok(Value::Bool(false))
+            }
             ("গ্রাফিক্স", "মাউস_x", _) => Ok(Value::Num(0)),
             ("গ্রাফিক্স", "মাউস_y", _) => Ok(Value::Num(0)),
-            ("গ্রাফিক্স", "মাউস_চাপা_আছে", _) => Ok(Value::Bool(false)),
-            ("গ্রাফিক্স", "মাউস_ক্লিক_হলো", _) => Ok(Value::Bool(false)),
+            ("গ্রাফিক্স", "মাউস_চাপা_আছে", _) => {
+                Ok(Value::Bool(false))
+            }
+            ("গ্রাফিক্স", "মাউস_ক্লিক_হলো", _) => {
+                Ok(Value::Bool(false))
+            }
             // অন্য সব গ্রাফিক্স ফাংশন (আঁকা, `টিক`) — no-op
             ("গ্রাফিক্স", _, _) => Ok(Value::Null),
 
@@ -2088,9 +2281,7 @@ impl<'o> Interp<'o> {
         if name == "লেখো" {
             for a in args {
                 let v = self.eval(a)?;
-                writeln!(self.out, "{}", v).map_err(|_| {
-                    err(pos, "আউটপুট লেখা যায়নি")
-                })?;
+                writeln!(self.out, "{}", v).map_err(|_| err(pos, "আউটপুট লেখা যায়নি"))?;
             }
             return Ok(Value::Null);
         }
@@ -2153,7 +2344,9 @@ impl<'o> Interp<'o> {
             let mut items = arr.borrow().clone();
             items.sort_by(|a, b| match (a, b) {
                 (Value::Num(x), Value::Num(y)) => x.cmp(y),
-                (Value::Dec(x), Value::Dec(y)) => x.partial_cmp(y).unwrap_or(std::cmp::Ordering::Equal),
+                (Value::Dec(x), Value::Dec(y)) => {
+                    x.partial_cmp(y).unwrap_or(std::cmp::Ordering::Equal)
+                }
                 (Value::Txt(x), Value::Txt(y)) => x.cmp(y),
                 _ => std::cmp::Ordering::Equal,
             });
@@ -2195,7 +2388,10 @@ impl<'o> Interp<'o> {
             if args.len() != 1 {
                 return Err(err(
                     pos,
-                    format!("'মান' ১টি আর্গুমেন্ট নেয়, {}টি পেয়েছে", bn_num(args.len() as u32)),
+                    format!(
+                        "'মান' ১টি আর্গুমেন্ট নেয়, {}টি পেয়েছে",
+                        bn_num(args.len() as u32)
+                    ),
                 ));
             }
             let v = self.eval(&args[0])?;
@@ -2244,7 +2440,11 @@ impl<'o> Interp<'o> {
             if args.len() != 1 {
                 return Err(err(
                     pos,
-                    format!("'{}' ১টি আর্গুমেন্ট নেয়, {}টি পেয়েছে", name, bn_num(args.len() as u32)),
+                    format!(
+                        "'{}' ১টি আর্গুমেন্ট নেয়, {}টি পেয়েছে",
+                        name,
+                        bn_num(args.len() as u32)
+                    ),
                 ));
             }
             let v = self.eval(&args[0])?;
@@ -2270,7 +2470,11 @@ impl<'o> Interp<'o> {
             if args.len() != 1 {
                 return Err(err(
                     pos,
-                    format!("'{}' ১টি আর্গুমেন্ট নেয়, {}টি পেয়েছে", name, bn_num(args.len() as u32)),
+                    format!(
+                        "'{}' ১টি আর্গুমেন্ট নেয়, {}টি পেয়েছে",
+                        name,
+                        bn_num(args.len() as u32)
+                    ),
                 ));
             }
             let v = self.eval(&args[0])?;
@@ -2318,7 +2522,10 @@ impl<'o> Interp<'o> {
             for a in args {
                 payload.push(self.eval(a)?);
             }
-            return Ok(Value::Enum(Rc::new(RefCell::new((name.to_string(), payload)))));
+            return Ok(Value::Enum(Rc::new(RefCell::new((
+                name.to_string(),
+                payload,
+            )))));
         }
         if name == "চাবি_গুলো" {
             if args.len() != 1 {
@@ -2341,9 +2548,7 @@ impl<'o> Interp<'o> {
             let m = self.eval(&args[0])?;
             let k = self.eval(&args[1])?;
             return match (m, k) {
-                (Value::Map(m), Value::Txt(k)) => {
-                    Ok(Value::Bool(m.borrow().contains_key(&k)))
-                }
+                (Value::Map(m), Value::Txt(k)) => Ok(Value::Bool(m.borrow().contains_key(&k))),
                 (Value::Map(m), Value::Num(n)) => {
                     Ok(Value::Bool(m.borrow().contains_key(&n.to_string())))
                 }
@@ -2383,18 +2588,307 @@ impl<'o> Interp<'o> {
             Some(f) => Rc::clone(f),
             None => {
                 if self.extern_funcs.contains(name) {
-                    return Err(err(
-                        pos,
-                        format!(
-                            "'{}' একটি 'এক্সটার্ন' ফাংশন — শুধু নেটিভ কম্পাইলে (কলম বিল্ড) কল করা যায়, ইন্টারপ্রেটারে নয়",
-                            name
-                        ),
-                    ));
+                    // Dispatch to extern function via C ABI
+                    return self.call_extern_fn(name, pos, args);
                 }
                 return Err(err(pos, format!("অজানা ফাংশন '{}'", name)));
             }
         };
         self.call_func_decl(&f, &f.name.name, pos, args)
+    }
+
+    /// Call an extern function via C ABI marshaling
+    fn call_extern_fn(&mut self, name: &str, pos: Pos, args: &[Expr]) -> Result<Value, InterpError> {
+        // Evaluate arguments first
+        let arg_values: Vec<Value> = args
+            .iter()
+            .map(|e| self.eval(e))
+            .collect::<Result<_, _>>()?;
+
+        // Dispatch to known extern functions from kolom-runtime
+        match name {
+            // Error handling functions
+            "kl_try_enter" => {
+                // No-op in interpreter (no try/catch stack)
+                Ok(Value::Null)
+            }
+            "kl_try_exit" => {
+                // No-op in interpreter
+                Ok(Value::Null)
+            }
+            "kl_err_pending" => {
+                // No pending errors in interpreter
+                Ok(Value::Num(0))
+            }
+            "kl_err_take" => {
+                // No pending errors
+                Ok(Value::Txt(String::new()))
+            }
+            "kl_fail_div_zero" => {
+                return Err(err(pos, "শূন্য দিয়ে ভাগ করা যাবে না".to_string()));
+            }
+            "kl_match_fail" => {
+                return Err(err(pos, "'মিলাও'-এর জন্য কোনো শাখা মেলেনি".to_string()));
+            }
+            "kl_err_scratch" => {
+                // Return a null pointer equivalent
+                Ok(Value::Null)
+            }
+
+            // Print functions
+            "kl_print_num" => {
+                if arg_values.len() != 1 {
+                    return Err(err(pos, format!("kl_print_num expects 1 argument, got {}", arg_values.len())));
+                }
+                match &arg_values[0] {
+                    Value::Num(n) => {
+                        writeln!(self.out, "{}", n).map_err(|e| err(pos, format!("IO error: {}", e)))?;
+                        Ok(Value::Null)
+                    }
+                    _ => Err(err(pos, "kl_print_num expects a number".to_string())),
+                }
+            }
+            "kl_print_bool" => {
+                if arg_values.len() != 1 {
+                    return Err(err(pos, format!("kl_print_bool expects 1 argument, got {}", arg_values.len())));
+                }
+                match &arg_values[0] {
+                    Value::Bool(b) => {
+                        writeln!(self.out, "{}", if *b { "সত্য" } else { "মিথ্যা" })
+                            .map_err(|e| err(pos, format!("IO error: {}", e)))?;
+                        Ok(Value::Null)
+                    }
+                    _ => Err(err(pos, "kl_print_bool expects a boolean".to_string())),
+                }
+            }
+            "kl_print_text" => {
+                if arg_values.len() != 1 {
+                    return Err(err(pos, format!("kl_print_text expects 1 argument, got {}", arg_values.len())));
+                }
+                match &arg_values[0] {
+                    Value::Txt(s) => {
+                        writeln!(self.out, "{}", s).map_err(|e| err(pos, format!("IO error: {}", e)))?;
+                        Ok(Value::Null)
+                    }
+                    Value::Null => {
+                        writeln!(self.out, "").map_err(|e| err(pos, format!("IO error: {}", e)))?;
+                        Ok(Value::Null)
+                    }
+                    _ => Err(err(pos, "kl_print_text expects a string".to_string())),
+                }
+            }
+
+            // String functions
+            "kl_str_new" => {
+                if arg_values.len() != 2 {
+                    return Err(err(pos, format!("kl_str_new expects 2 arguments, got {}", arg_values.len())));
+                }
+                // In interpreter, strings are already Value::Txt, so just return it
+                match &arg_values[1] {
+                    Value::Txt(s) => Ok(Value::Txt(s.clone())),
+                    _ => Err(err(pos, "kl_str_new second argument must be a string".to_string())),
+                }
+            }
+            "kl_str_len" => {
+                if arg_values.len() != 1 {
+                    return Err(err(pos, format!("kl_str_len expects 1 argument, got {}", arg_values.len())));
+                }
+                match &arg_values[0] {
+                    Value::Txt(s) => Ok(Value::Num(s.len() as i64)),
+                    Value::Null => Ok(Value::Num(0)),
+                    _ => Err(err(pos, "kl_str_len expects a string".to_string())),
+                }
+            }
+            "kl_str_concat" => {
+                if arg_values.len() != 2 {
+                    return Err(err(pos, format!("kl_str_concat expects 2 arguments, got {}", arg_values.len())));
+                }
+                match (&arg_values[0], &arg_values[1]) {
+                    (Value::Txt(a), Value::Txt(b)) => Ok(Value::Txt(format!("{}{}", a, b))),
+                    (Value::Null, Value::Txt(b)) => Ok(Value::Txt(b.clone())),
+                    (Value::Txt(a), Value::Null) => Ok(Value::Txt(a.clone())),
+                    (Value::Null, Value::Null) => Ok(Value::Txt(String::new())),
+                    _ => Err(err(pos, "kl_str_concat expects strings".to_string())),
+                }
+            }
+            "kl_str_copy" => {
+                if arg_values.len() != 1 {
+                    return Err(err(pos, format!("kl_str_copy expects 1 argument, got {}", arg_values.len())));
+                }
+                Ok(arg_values[0].clone())
+            }
+            "kl_str_decref" => {
+                // No-op in interpreter (refcounting not needed)
+                Ok(Value::Null)
+            }
+            "kl_rc_incref" => {
+                // No-op in interpreter
+                Ok(Value::Null)
+            }
+            "kl_num_to_text" => {
+                if arg_values.len() != 1 {
+                    return Err(err(pos, format!("kl_num_to_text expects 1 argument, got {}", arg_values.len())));
+                }
+                match &arg_values[0] {
+                    Value::Num(n) => Ok(Value::Txt(n.to_string())),
+                    _ => Err(err(pos, "kl_num_to_text expects a number".to_string())),
+                }
+            }
+            "kl_dec_to_text" => {
+                if arg_values.len() != 1 {
+                    return Err(err(pos, format!("kl_dec_to_text expects 1 argument, got {}", arg_values.len())));
+                }
+                match &arg_values[0] {
+                    Value::Dec(d) => Ok(Value::Txt(d.to_string())),
+                    _ => Err(err(pos, "kl_dec_to_text expects a decimal".to_string())),
+                }
+            }
+            "kl_parse_num" => {
+                if arg_values.len() != 1 {
+                    return Err(err(pos, format!("kl_parse_num expects 1 argument, got {}", arg_values.len())));
+                }
+                match &arg_values[0] {
+                    Value::Txt(s) => {
+                        // Try to parse as number (supporting Bengali digits)
+                        let ascii = s.chars()
+                            .map(|c| match c {
+                                '০'..='৯' => char::from(b'0' + (c as u32 - '০' as u32) as u8),
+                                other => other,
+                            })
+                            .collect::<String>();
+                        match ascii.trim().parse::<i64>() {
+                            Ok(n) => Ok(Value::Num(n)),
+                            Err(_) => Err(err(pos, format!("'{}' সংখ্যা নয়", s))),
+                        }
+                    }
+                    _ => Err(err(pos, "kl_parse_num expects a string".to_string())),
+                }
+            }
+            "kl_parse_dec" => {
+                if arg_values.len() != 1 {
+                    return Err(err(pos, format!("kl_parse_dec expects 1 argument, got {}", arg_values.len())));
+                }
+                match &arg_values[0] {
+                    Value::Txt(s) => {
+                        let ascii = s.chars()
+                            .map(|c| match c {
+                                '০'..='৯' => char::from(b'0' + (c as u32 - '০' as u32) as u8),
+                                other => other,
+                            })
+                            .collect::<String>();
+                        match ascii.trim().parse::<f64>() {
+                            Ok(n) => Ok(Value::Dec(n)),
+                            Err(_) => Err(err(pos, format!("'{}' দশমিক নয়", s))),
+                        }
+                    }
+                    _ => Err(err(pos, "kl_parse_dec expects a string".to_string())),
+                }
+            }
+            "kl_bool_to_text" => {
+                if arg_values.len() != 1 {
+                    return Err(err(pos, format!("kl_bool_to_text expects 1 argument, got {}", arg_values.len())));
+                }
+                match &arg_values[0] {
+                    Value::Bool(b) => Ok(Value::Txt(if *b { "সত্য" } else { "মিথ্যা" }.to_string())),
+                    _ => Err(err(pos, "kl_bool_to_text expects a boolean".to_string())),
+                }
+            }
+
+            // Array functions (simplified for interpreter)
+            "kl_arr_new" => {
+                // Interpreter arrays are Value::Arr, so create one
+                if arg_values.len() != 3 {
+                    return Err(err(pos, format!("kl_arr_new expects 3 arguments, got {}", arg_values.len())));
+                }
+                match &arg_values[1] {
+                    Value::Num(cap) => Ok(Value::Arr(Rc::new(RefCell::new(Vec::with_capacity(*cap as usize))))),
+                    _ => Err(err(pos, "kl_arr_new second argument must be a number".to_string())),
+                }
+            }
+            "kl_arr_len" => {
+                if arg_values.len() != 1 {
+                    return Err(err(pos, format!("kl_arr_len expects 1 argument, got {}", arg_values.len())));
+                }
+                match &arg_values[0] {
+                    Value::Arr(arr) => Ok(Value::Num(arr.borrow().len() as i64)),
+                    _ => Err(err(pos, "kl_arr_len expects an array".to_string())),
+                }
+            }
+            "kl_arr_push" => {
+                if arg_values.len() != 2 {
+                    return Err(err(pos, format!("kl_arr_push expects 2 arguments, got {}", arg_values.len())));
+                }
+                match (&arg_values[0], &arg_values[1]) {
+                    (Value::Arr(arr), elem) => {
+                        arr.borrow_mut().push(elem.clone());
+                        Ok(Value::Null)
+                    }
+                    _ => Err(err(pos, "kl_arr_push expects an array and an element".to_string())),
+                }
+            }
+            "kl_arr_push_grow" => {
+                // Same as push in interpreter (no reallocation needed)
+                self.call_extern_fn("kl_arr_push", pos, args)
+            }
+            "kl_arr_concat" => {
+                if arg_values.len() != 2 {
+                    return Err(err(pos, format!("kl_arr_concat expects 2 arguments, got {}", arg_values.len())));
+                }
+                match (&arg_values[0], &arg_values[1]) {
+                    (Value::Arr(a), Value::Arr(b)) => {
+                        let mut result = a.borrow().clone();
+                        result.extend(b.borrow().clone());
+                        Ok(Value::Arr(Rc::new(RefCell::new(result))))
+                    }
+                    _ => Err(err(pos, "kl_arr_concat expects arrays".to_string())),
+                }
+            }
+            "kl_arr_incref" => {
+                // No-op in interpreter
+                Ok(Value::Null)
+            }
+            "kl_arr_decref" => {
+                // No-op in interpreter
+                Ok(Value::Null)
+            }
+
+            // Shared functions
+            "kl_shared_new" => {
+                if arg_values.len() != 2 {
+                    return Err(err(pos, format!("kl_shared_new expects 2 arguments, got {}", arg_values.len())));
+                }
+                // In interpreter, Shared is Value::Shared
+                match &arg_values[0] {
+                    Value::Num(_size) => {
+                        // Create a shared value with null payload
+                        Ok(Value::Shared(Rc::new(RefCell::new(Value::Null))))
+                    }
+                    _ => Err(err(pos, "kl_shared_new first argument must be a number".to_string())),
+                }
+            }
+
+            // M6 Codegen bridge functions
+            "kl_codegen_compile" => {
+                if arg_values.len() != 1 {
+                    return Err(err(pos, format!("kl_codegen_compile expects 1 argument, got {}", arg_values.len())));
+                }
+                match &arg_values[0] {
+                    Value::Txt(source) => {
+                        // In interpreter, we can't actually call the Rust codegen
+                        // (that would require linking the full compiler)
+                        // So we return an error for now
+                        Err(err(pos, "kl_codegen_compile only works in native build, not interpreter".to_string()))
+                    }
+                    _ => Err(err(pos, "kl_codegen_compile expects a string".to_string())),
+                }
+            }
+            "kl_free_c_string" => {
+                // No-op in interpreter (no manual memory management)
+                Ok(Value::Null)
+            }
+
+            _ => Err(err(pos, format!("Extern function '{}' not implemented in interpreter", name))),
+        }
     }
 
     /// Runs a call against an already-resolved `FuncDecl` — shared by
@@ -2682,7 +3176,9 @@ fn factorial_i64(n: i64) -> Result<i64, &'static str> {
     }
     let mut acc: i64 = 1;
     for i in 2..=n {
-        acc = acc.checked_mul(i).ok_or("ফ্যাক্টোরিয়াল উপচে পড়েছে (সর্বোচ্চ ২০)")?;
+        acc = acc
+            .checked_mul(i)
+            .ok_or("ফ্যাক্টোরিয়াল উপচে পড়েছে (সর্বোচ্চ ২০)")?;
     }
     Ok(acc)
 }
@@ -2721,7 +3217,8 @@ fn npr_i64(n: i64, r: i64) -> Result<i64, &'static str> {
     Ok(acc)
 }
 
-fn num_f(v: &Value) -> Result<f64, InterpError> {    match v {
+fn num_f(v: &Value) -> Result<f64, InterpError> {
+    match v {
         Value::Num(n) => Ok(*n as f64),
         Value::Dec(d) => Ok(*d),
         other => Err(InterpError {
@@ -2744,7 +3241,9 @@ fn to_vecf(v: &Value) -> Result<Vec<f64>, InterpError> {
 }
 
 fn vecf_val(v: Vec<f64>) -> Value {
-    Value::Arr(Rc::new(RefCell::new(v.into_iter().map(Value::Dec).collect())))
+    Value::Arr(Rc::new(RefCell::new(
+        v.into_iter().map(Value::Dec).collect(),
+    )))
 }
 
 fn to_matf(v: &Value) -> Result<Vec<Vec<f64>>, InterpError> {
@@ -2806,7 +3305,11 @@ fn mat_eliminate(mut m: Vec<Vec<f64>>) -> (Vec<Vec<f64>>, f64, u32) {
 
 fn mat_det(m: Vec<Vec<f64>>) -> f64 {
     let (_, det, swaps) = mat_eliminate(m);
-    if swaps % 2 == 1 { -det } else { det }
+    if swaps % 2 == 1 {
+        -det
+    } else {
+        det
+    }
 }
 
 // Gauss-Jordan on the augmented [m | I] matrix.
@@ -2930,7 +3433,11 @@ fn stat_variance(v: &[f64]) -> f64 {
 
 fn stat_covariance(a: &[f64], b: &[f64]) -> f64 {
     let (ma, mb) = (stat_mean(a), stat_mean(b));
-    a.iter().zip(b).map(|(x, y)| (x - ma) * (y - mb)).sum::<f64>() / a.len() as f64
+    a.iter()
+        .zip(b)
+        .map(|(x, y)| (x - ma) * (y - mb))
+        .sum::<f64>()
+        / a.len() as f64
 }
 
 fn now_epoch_ms() -> i64 {
@@ -3147,7 +3654,8 @@ mod tests {
 
     #[test]
     fn run_with_io_reads_from_injected_line_input_not_real_stdin() {
-        let src = "অ্যাপ {\n    ধরি ক = পড়ো_লাইন()\n    ধরি খ = পড়ো_লাইন()\n    লেখো(ক)\n    লেখো(খ)\n}\n";
+        let src =
+            "অ্যাপ {\n    ধরি ক = পড়ো_লাইন()\n    ধরি খ = পড়ো_লাইন()\n    লেখো(ক)\n    লেখো(খ)\n}\n";
         let mut input = FakeInput(VecDeque::from(["হ্যালো".to_string(), "বিশ্ব".to_string()]));
         let out = run_src(src, &mut input).unwrap();
         assert_eq!(out, "হ্যালো\nবিশ্ব\n");

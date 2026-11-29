@@ -33,9 +33,15 @@ fn tuple_values_return_index_display_and_array_drop() {
 fn tuple_index_out_of_bounds_is_rejected_by_sema() {
     let src = "অ্যাপ {\n    ধরি জোড়া = (১, ২)\n    লেখো(জোড়া.২)\n}\n";
     let (tokens, lex_errors) = kolom_lexer::lex(src);
-    assert!(lex_errors.is_empty(), "unexpected lex errors: {lex_errors:?}");
+    assert!(
+        lex_errors.is_empty(),
+        "unexpected lex errors: {lex_errors:?}"
+    );
     let (prog, parse_errors) = kolom_syntax::parse(tokens);
-    assert!(parse_errors.is_empty(), "unexpected parse errors: {parse_errors:?}");
+    assert!(
+        parse_errors.is_empty(),
+        "unexpected parse errors: {parse_errors:?}"
+    );
 
     let sema_errors = kolom_sema::analyze(&prog);
     assert!(
