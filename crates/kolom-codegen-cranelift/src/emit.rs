@@ -80,8 +80,8 @@ fn cval_ty(v: &CVal) -> Ty {
         CVal::Arr(_, t) => Ty::Arr(t.clone()),
         CVal::Tuple(_, items) => Ty::Tuple(items.clone()),
         CVal::Shared(_, t) => Ty::Shared(t.clone()),
-        CVal::Struct(_, n) => Ty::Struct(n.clone()),
-        CVal::Enum(_, n) => Ty::Enum(n.clone()),
+        CVal::Struct(_, n) => Ty::Struct(n.clone(), vec![]),
+        CVal::Enum(_, n) => Ty::Enum(n.clone(), vec![]),
         CVal::Map(_, k, v) => Ty::Map(k.clone(), v.clone()),
         CVal::Void => Ty::Null,
     }
@@ -94,8 +94,8 @@ fn is_owning(ty: &Ty) -> bool {
             | Ty::Arr(_)
             | Ty::Tuple(_)
             | Ty::Shared(_)
-            | Ty::Struct(_)
-            | Ty::Enum(_)
+            | Ty::Struct(_, _)
+            | Ty::Enum(_, _)
             | Ty::Map(_, _)
     )
 }
@@ -272,8 +272,8 @@ fn resolve_type(te: &TypeExpr, enum_names: &HashSet<String>) -> Ty {
             "বুলিয়ান" => Ty::Bool,
             "অক্ষর" => Ty::Ch,
             "ফাঁকা" => Ty::Null,
-            other if enum_names.contains(other) => Ty::Enum(other.to_string()),
-            other => Ty::Struct(other.to_string()),
+            other if enum_names.contains(other) => Ty::Enum(other.to_string(), vec![]),
+            other => Ty::Struct(other.to_string(), vec![]),
         },
         TypeExpr::Array(inner) => Ty::Arr(Box::new(resolve_type(inner, enum_names))),
         TypeExpr::Shared(inner) => Ty::Shared(Box::new(resolve_type(inner, enum_names))),
@@ -300,10 +300,10 @@ fn resolve_type(te: &TypeExpr, enum_names: &HashSet<String>) -> Ty {
         // type-erased fallback for backwards compatibility.
         // A generic type parameter's own occurrences (`T` inside the
         // declaration) resolve as an ordinary unrecognized name here —
-        // `Ty::Struct("T")` — which fails gracefully ("অজানা struct 'T'")
+        // `Ty::Struct("T", [])` — which fails gracefully ("অজানা struct 'T'")
         // at the point layout is actually needed, same as এনাম/ফাংশন-টাইপ.
-        TypeExpr::Generic(id, _) if enum_names.contains(&id.name) => Ty::Enum(id.name.clone()),
-        TypeExpr::Generic(id, _) => Ty::Struct(id.name.clone()),
+        TypeExpr::Generic(id, _) if enum_names.contains(&id.name) => Ty::Enum(id.name.clone(), vec![]),
+        TypeExpr::Generic(id, _) => Ty::Struct(id.name.clone(), vec![]),
         // Tuple types not yet supported in codegen
         TypeExpr::Tuple(items) => Ty::Tuple(
             items
@@ -313,9 +313,9 @@ fn resolve_type(te: &TypeExpr, enum_names: &HashSet<String>) -> Ty {
         ),
         // Qualified types (module.TypeName) - treat as the type name for now
         TypeExpr::Qualified(_, name) if enum_names.contains(&name.name) => {
-            Ty::Enum(name.name.clone())
+            Ty::Enum(name.name.clone(), vec![])
         }
-        TypeExpr::Qualified(_, name) => Ty::Struct(name.name.clone()),
+        TypeExpr::Qualified(_, name) => Ty::Struct(name.name.clone(), vec![]),
     }
 }
 
@@ -389,7 +389,6 @@ pub struct Gen {
     num_to_text: FuncId,
     rc_incref: FuncId,
     str_new: FuncId,
-    str_len: FuncId,
     str_copy: FuncId,
     str_decref: FuncId,
     arr_new: FuncId,
@@ -480,8 +479,8 @@ impl Gen {
             | Ty::Arr(_)
             | Ty::Tuple(_)
             | Ty::Shared(_)
-            | Ty::Struct(_)
-            | Ty::Enum(_)
+            | Ty::Struct(_, _)
+            | Ty::Enum(_, _)
             | Ty::Map(_, _) => vec![self.clif_ty_of(ty)],
             other => return Err(format!("M3 codegen: টাইপ '{}' এখনো সমর্থিত নয়", other)),
         })
@@ -510,8 +509,8 @@ impl Gen {
             Ty::Arr(inner) => CVal::Arr(v, inner.clone()),
             Ty::Tuple(items) => CVal::Tuple(v, items.clone()),
             Ty::Shared(inner) => CVal::Shared(v, inner.clone()),
-            Ty::Struct(name) => CVal::Struct(v, name.clone()),
-            Ty::Enum(name) => CVal::Enum(v, name.clone()),
+            Ty::Struct(name, _) => CVal::Struct(v, name.clone()),
+            Ty::Enum(name, _) => CVal::Enum(v, name.clone()),
             Ty::Map(k, val) => CVal::Map(v, k.clone(), val.clone()),
             _ => unreachable!("M3 codegen: unsupported wrapped type"),
         }
@@ -598,7 +597,7 @@ impl Gen {
                 let f = self.module.declare_func_in_func(self.shared_decref, b.func);
                 b.ins().call(f, &[val]);
             }
-            Ty::Struct(name) => {
+            Ty::Struct(name, _) => {
                 let layout = self
                     .structs
                     .get(name)
@@ -611,7 +610,7 @@ impl Gen {
                 let f = self.module.declare_func_in_func(self.struct_decref, b.func);
                 b.ins().call(f, &[val, fc_const, drop_addr]);
             }
-            Ty::Enum(name) => {
+            Ty::Enum(name, _) => {
                 let layout = self
                     .enums
                     .get(name)
@@ -677,7 +676,7 @@ impl Gen {
                     .declare_func_in_func(layout.full_decref_id, b.func);
                 b.ins().func_addr(self.ptr_ty, f)
             }
-            Ty::Struct(name) => {
+            Ty::Struct(name, _) => {
                 let layout = self
                     .structs
                     .get(name)
@@ -688,7 +687,7 @@ impl Gen {
                     .declare_func_in_func(layout.full_decref_id, b.func);
                 b.ins().func_addr(self.ptr_ty, f)
             }
-            Ty::Enum(name) => {
+            Ty::Enum(name, _) => {
                 let layout = self
                     .enums
                     .get(name)
@@ -2036,6 +2035,43 @@ impl Gen {
         })
     }
 
+    /// Calls a first-class function value (closure support).
+    /// For now, environment pointer is None - full closure capture is future work.
+    fn lower_call_first_class(
+        &mut self,
+        b: &mut FunctionBuilder,
+        func_val: CVal,
+        args: &[Expr],
+        env: &mut Env,
+    ) -> Result<CVal, String> {
+        let (func_ptr, func_ty, _env_ptr) = match func_val {
+            CVal::Func(ptr, ty, env) => (ptr, *ty, env),
+            _ => return Err("M8 codegen: first-class function value required".into()),
+        };
+
+        let Ty::Func(param_tys, ret_ty) = func_ty else {
+            return Err("M8 codegen: function type required".into());
+        };
+
+        let mut cargs: Vec<Value> = Vec::new();
+        for a in args {
+            let v = self.lower_expr_for_binding(b, a, env)?;
+            cargs.push(cval_value(&v));
+        }
+
+        // Create signature for indirect call
+        let sig = self.make_signature(&param_tys, &ret_ty)?;
+        let sig_ref = b.func.import_signature(sig);
+
+        // Direct call to function pointer
+        let call = b.ins().call_indirect(sig_ref, func_ptr, &cargs);
+        let results = b.inst_results(call).to_vec();
+        Ok(match *ret_ty {
+            Ty::Null => CVal::Void,
+            other => self.wrap_cval(&other, results[0]),
+        })
+    }
+
     fn lower_match(
         &mut self,
         b: &mut FunctionBuilder,
@@ -2153,7 +2189,7 @@ impl Gen {
                 }
                 let scope = env.pop_scope();
                 self.decref_scope(b, &scope)?;
-                self.emit_decref(b, &Ty::Enum(enum_name.clone()), ptr)?;
+                self.emit_decref(b, &Ty::Enum(enum_name.clone(), vec![]), ptr)?;
                 b.ins().jump(merge, &[]);
 
                 b.switch_to_block(next_test);
@@ -2182,13 +2218,13 @@ impl Gen {
             }
             let scope = env.pop_scope();
             self.decref_scope(b, &scope)?;
-            self.emit_decref(b, &Ty::Enum(enum_name.clone()), ptr)?;
+            self.emit_decref(b, &Ty::Enum(enum_name.clone(), vec![]), ptr)?;
             b.ins().jump(merge, &[]);
             break;
         }
 
         if !has_wildcard {
-            self.emit_decref(b, &Ty::Enum(enum_name.clone()), ptr)?;
+            self.emit_decref(b, &Ty::Enum(enum_name.clone(), vec![]), ptr)?;
             self.call_rt_void(b, "kl_match_fail", &[]);
             let invalid = b.ins().iconst(types::I64, 0);
             let result_addr = b.ins().stack_addr(self.ptr_ty, result_slot, 0);
@@ -2312,7 +2348,7 @@ impl Gen {
                         },
                     );
                 }
-                self.emit_decref(b, &Ty::Enum(enum_name.clone()), ptr)?;
+                self.emit_decref(b, &Ty::Enum(enum_name.clone(), vec![]), ptr)?;
                 let terminated = self.lower_stmts(b, &arm.body.stmts, env, loops)?;
                 let arm_scope = env.pop_scope();
                 if !terminated {
@@ -2328,7 +2364,7 @@ impl Gen {
             b.switch_to_block(arm_block);
             b.seal_block(arm_block);
             env.push();
-            self.emit_decref(b, &Ty::Enum(enum_name.clone()), ptr)?;
+            self.emit_decref(b, &Ty::Enum(enum_name.clone(), vec![]), ptr)?;
             let terminated = self.lower_stmts(b, &arm.body.stmts, env, loops)?;
             let arm_scope = env.pop_scope();
             if !terminated {
@@ -2340,7 +2376,7 @@ impl Gen {
         }
 
         if !has_wildcard {
-            self.emit_decref(b, &Ty::Enum(enum_name), ptr)?;
+            self.emit_decref(b, &Ty::Enum(enum_name, vec![]), ptr)?;
             self.call_rt_void(b, "kl_match_fail", &[]);
             b.ins().jump(merge, &[]);
             reaches_merge = true;
@@ -2554,6 +2590,14 @@ impl Gen {
                         }
                     }
                 }
+                // First-class function call: expr(args)
+                // If the base expression evaluates to a function value, call it
+                if let [Suffix::Call(args, _)] = suffixes.as_slice() {
+                    let func_val = self.lower_expr(b, base, env)?;
+                    if let CVal::Func(_, _, _) = func_val {
+                        return self.lower_call_first_class(b, func_val, args, env);
+                    }
+                }
                 Err("M3 codegen: এই postfix expression এখনো সমর্থিত নয়".into())
             }
             ExprKind::Qualified { module, name } => {
@@ -2618,7 +2662,7 @@ impl Gen {
                     }
                 }
                 if let Some(sym) = env.lookup(&module.name) {
-                    if let Ty::Struct(sname) = &sym.ty {
+                    if let Ty::Struct(sname, _) = &sym.ty {
                         let layout = self
                             .structs
                             .get(sname)
@@ -2735,7 +2779,7 @@ impl Gen {
         let rv = self.lower_expr_for_binding(b, rhs, env)?;
         let ptr = b.use_var(sym.var);
         let (slot, fty) = match &sym.ty {
-            Ty::Struct(name) => {
+            Ty::Struct(name, _) => {
                 let layout = self
                     .structs
                     .get(name)
@@ -3024,12 +3068,6 @@ impl Gen {
         let mangled = format!("{module}::{item}");
         if self.funcs.contains_key(&mangled) {
             return self.lower_call(b, &mangled, args, env);
-        }
-        macro_rules! num1 {
-            ($rt:expr) => {{
-                let a = self.lower_expr_num(b, &args[0], env)?;
-                Ok(CVal::Num(self.call_rt(b, $rt, &[a])))
-            }};
         }
         macro_rules! dec1 {
             ($rt:expr) => {{
@@ -4662,11 +4700,11 @@ impl Gen {
                 let z = b.ins().iconst(types::I64, 0);
                 b.ins().return_(&[z]);
             }
-            Ty::Txt | Ty::Arr(_) | Ty::Tuple(_) | Ty::Shared(_) | Ty::Struct(_) => {
+            Ty::Txt | Ty::Arr(_) | Ty::Tuple(_) | Ty::Shared(_) | Ty::Struct(_, _) => {
                 let z = b.ins().iconst(self.ptr_ty, 0);
                 b.ins().return_(&[z]);
             }
-            Ty::Enum(_) => {
+            Ty::Enum(_, _) => {
                 let z = b.ins().iconst(self.ptr_ty, 0);
                 b.ins().return_(&[z]);
             }
@@ -5102,7 +5140,7 @@ pub fn emit_for(prog: &Program, target: crate::link::Target) -> Result<Vec<u8>, 
     let num_to_text = declare_import(&mut module, "kl_num_to_text", &[i64t], &[ptr_ty])?;
     let rc_incref = declare_import(&mut module, "kl_rc_incref", &[ptr_ty], &[])?;
     let str_new = declare_import(&mut module, "kl_str_new", &[ptr_ty, i64t], &[ptr_ty])?;
-    let str_len = declare_import(&mut module, "kl_str_len", &[ptr_ty], &[i64t])?;
+    let _str_len = declare_import(&mut module, "kl_str_len", &[ptr_ty], &[i64t])?;
     let str_copy = declare_import(&mut module, "kl_str_copy", &[ptr_ty], &[ptr_ty])?;
     let str_decref = declare_import(&mut module, "kl_str_decref", &[ptr_ty], &[])?;
     let arr_new = declare_import(&mut module, "kl_arr_new", &[i64t, i64t, ptr_ty], &[ptr_ty])?;
@@ -5395,7 +5433,6 @@ pub fn emit_for(prog: &Program, target: crate::link::Target) -> Result<Vec<u8>, 
         num_to_text,
         rc_incref,
         str_new,
-        str_len,
         str_copy,
         str_decref,
         arr_new,

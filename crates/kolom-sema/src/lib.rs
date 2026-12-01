@@ -404,8 +404,8 @@ pub enum Ty {
     Arr(Box<Ty>),
     Shared(Box<Ty>),
     Map(Box<Ty>, Box<Ty>),
-    Struct(String),
-    Enum(String),
+    Struct(String, Vec<Ty>),  // Struct name + generic type arguments (M9 enhancement)
+    Enum(String, Vec<Ty>),    // Enum name + generic type arguments (M9 enhancement)
     Tuple(Vec<Ty>),
     /// A function value's type — `(param types...) -> return type`. Held by
     /// a variable/param/field typed with the `(টাইপ, ...) -> টাইপ` syntax,
@@ -427,8 +427,34 @@ impl std::fmt::Display for Ty {
             Ty::Arr(t) => write!(f, "{}[]", t),
             Ty::Shared(t) => write!(f, "শেয়ার {}", t),
             Ty::Map(k, v) => write!(f, "ম্যাম[{}, {}]", k, v),
-            Ty::Struct(name) => write!(f, "{}", name),
-            Ty::Enum(name) => write!(f, "{}", name),
+            Ty::Struct(name, args) => {
+                if args.is_empty() {
+                    write!(f, "{}", name)
+                } else {
+                    write!(f, "{}<", name)?;
+                    for (i, t) in args.iter().enumerate() {
+                        if i > 0 {
+                            write!(f, ", ")?;
+                        }
+                        write!(f, "{}", t)?;
+                    }
+                    write!(f, ">")
+                }
+            }
+            Ty::Enum(name, args) => {
+                if args.is_empty() {
+                    write!(f, "{}", name)
+                } else {
+                    write!(f, "{}<", name)?;
+                    for (i, t) in args.iter().enumerate() {
+                        if i > 0 {
+                            write!(f, ", ")?;
+                        }
+                        write!(f, "{}", t)?;
+                    }
+                    write!(f, ">")
+                }
+            }
             Ty::Tuple(items) => {
                 write!(f, "(")?;
                 for (i, t) in items.iter().enumerate() {
@@ -702,7 +728,7 @@ impl Ck {
         for (mname, mty) in members {
             // Only Struct/Enum members are stored inline; Shared/Arr/Map are
             // pointers and therefore break the size recursion.
-            if let Ty::Struct(next) | Ty::Enum(next) = mty {
+            if let Ty::Struct(next, _) | Ty::Enum(next, _) = mty {
                 if next == start {
                     return Some(format!("{}.{}", current, mname));
                 }
@@ -737,14 +763,14 @@ impl Ck {
                     "ফাঁকা" => Ty::Null,
                     other => {
                         if self.struct_names.contains(other) {
-                            Ty::Struct(other.to_string())
+                            Ty::Struct(other.to_string(), vec![])
                         } else if self.enum_names.contains(other) {
-                            Ty::Enum(other.to_string())
+                            Ty::Enum(other.to_string(), vec![])
                         } else {
                             self.err(
                                 id.pos,
                                 format!(
-                                    "'{}' অজানা টাইপ — প্রিমিটিভ টাইপ বা ঘোষিত 'তথ্য'/'এনাম' ব্যবহার করুন",
+                                    "'{}' অজানা টাইপ — প্রিমিটিভ টাইপ ('সংখ্যা', 'লেখা', 'বুলিয়ান', ইত্যাদি) বা ঘোষিত 'তথ্য'/'এনাম' ব্যবহার করুন",
                                     other
                                 ),
                             );
@@ -770,16 +796,10 @@ impl Ck {
                 Box::new(self.resolve_type(ret)),
             ),
             // `Name<Arg, ...>` — a generic তথ্য/এনাম instantiated with
-            // concrete type arguments. Type-erased (see above), so this
-            // resolves to the *base* তথ্য/এনাম — `বাক্স<সংখ্যা>` and
-            // `বাক্স<লেখা>` are both just `Ty::Struct("বাক্স")`. The
-            // arguments are still resolved (for their own diagnostics —
-            // an unknown type inside `<...>` should still be reported) and
-            // checked for arity, then discarded.
+            // concrete type arguments. M9 enhancement: now tracks type arguments
+            // for better diagnostics. `বাক্স<সংখ্যা>` resolves to `Ty::Struct("বাক্স", [Ty::Num])`.
             TypeExpr::Generic(id, args) => {
-                for a in args {
-                    let _ = self.resolve_type(a);
-                }
+                let resolved_args: Vec<Ty> = args.iter().map(|a| self.resolve_type(a)).collect();
                 let arity = self
                     .struct_type_params
                     .get(&id.name)
@@ -799,13 +819,13 @@ impl Ck {
                     }
                     Some(_) => {}
                     None => {
-                        self.err(id.pos, format!("'{}' কোনো জেনেরিক 'তথ্য'/'এনাম' নয়", id.name));
+                        self.err(id.pos, format!("'{}' কোনো জেনেরিক 'তথ্য'/'এনাম' নয় — টাইপ প্যারামিটার ব্যবহার করতে চাইলে '<T, ...>' দিয়ে জেনেরিক ঘোষণা করুন", id.name));
                     }
                 }
                 if self.struct_names.contains(&id.name) {
-                    Ty::Struct(id.name.clone())
+                    Ty::Struct(id.name.clone(), resolved_args)
                 } else if self.enum_names.contains(&id.name) {
-                    Ty::Enum(id.name.clone())
+                    Ty::Enum(id.name.clone(), resolved_args)
                 } else {
                     Ty::Err
                 }
@@ -822,13 +842,13 @@ impl Ck {
                 }
                 // For now, resolve as struct/enum by full name or just the name
                 if self.struct_names.contains(&name.name) {
-                    Ty::Struct(name.name.clone())
+                    Ty::Struct(name.name.clone(), vec![])
                 } else if self.enum_names.contains(&name.name) {
-                    Ty::Enum(name.name.clone())
+                    Ty::Enum(name.name.clone(), vec![])
                 } else {
                     self.err(
                         name.pos,
-                        format!("'{}' অজানা টাইপ মডিউল '{}'-এ", name.name, module.name),
+                        format!("'{}' অজানা টাইপ মডিউল '{}'-এ — মডিউলে উপলব্ধ টাইপগুলো চেক করুন বা মডিউল ইম্পোর্ট সঠিক আছে কিনা দেখুন", name.name, module.name),
                     );
                     Ty::Err
                 }
@@ -916,7 +936,7 @@ impl Ck {
                 .collect();
             self.type_params_in_scope.clear();
             if self.structs.insert(s.name.name.clone(), fields).is_some() {
-                self.err(s.name.pos, format!("দুটি তথ্যের একই নাম — '{}'", s.name.name));
+                self.err(s.name.pos, format!("দুটি তথ্যের একই নাম — '{}', অন্য নাম ব্যবহার করুন", s.name.name));
             }
         }
         // এনাম bodies — the name half of this two-pass trick ran above,
@@ -959,7 +979,7 @@ impl Ck {
                 }
             }
             if self.enums.insert(e.name.name.clone(), variants).is_some() {
-                self.err(e.name.pos, format!("দুটি এনামের একই নাম — '{}'", e.name.name));
+                self.err(e.name.pos, format!("দুটি এনামের একই নাম — '{}', অন্য নাম ব্যবহার করুন", e.name.name));
             }
         }
         self.check_type_cycles(prog);
@@ -971,7 +991,7 @@ impl Ck {
             };
             self.type_params_in_scope.clear();
             if self.funcs.insert(f.name.name.clone(), sig).is_some() {
-                self.err(f.name.pos, format!("দুটি ফাংশনের একই নাম — '{}'", f.name.name));
+                self.err(f.name.pos, format!("দুটি ফাংশনের একই নাম — '{}', অন্য নাম ব্যবহার করুন", f.name.name));
             }
         }
         // এক্সটার্ন ফাংশন — signature-only, no body, registered into the
@@ -1797,7 +1817,7 @@ impl Ck {
                 if let Some(b) = self.lookup(&module.name) {
                     let bt = b.ty.clone();
                     match &bt {
-                        Ty::Struct(sname) => {
+                        Ty::Struct(sname, _) => {
                             if let Some(fields) = self.structs.get(sname) {
                                 match fields.iter().find(|(n, _)| n == &name.name) {
                                     Some((_, ft)) => return Some(ft.clone()),
@@ -1864,7 +1884,7 @@ impl Ck {
                         return Some(Ty::Null);
                     }
                 };
-                if let Ty::Struct(sname) = &bt {
+                if let Ty::Struct(sname, _) = &bt {
                     if let Some(fields) = self.structs.get(sname) {
                         if let Some((_, fty)) = fields.iter().find(|(n, _)| n == &field.name) {
                             if !unify(fty, &rt) {
@@ -2016,8 +2036,8 @@ impl Ck {
                     // ...]`).
                     ExprKind::Qualified { module, name } => {
                         match self.lookup(&module.name) {
-                            Some(sym) if matches!(&sym.ty, Ty::Struct(_)) => {
-                                let Ty::Struct(sname) = sym.ty.clone() else {
+                            Some(sym) if matches!(&sym.ty, Ty::Struct(_, _)) => {
+                                let Ty::Struct(sname, _) = sym.ty.clone() else {
                                     unreachable!()
                                 };
                                 match self.structs.get(&sname) {
@@ -2117,7 +2137,7 @@ impl Ck {
                             // describes what a following `(` would call.
                             callable = None;
                             let field_ty = match &cur {
-                                Ty::Struct(sname) => match self.structs.get(sname) {
+                                Ty::Struct(sname, _) => match self.structs.get(sname) {
                                     Some(fields) => {
                                         match fields.iter().find(|(n, _)| n == &fname.name) {
                                             Some((_, ft)) => ft.clone(),
@@ -2172,7 +2192,7 @@ impl Ck {
                                         }
                                     }
                                 }
-                                Ty::Enum(ename) => {
+                                Ty::Enum(ename, _) => {
                                     // Built-in methods on Option enum
                                     if ename == "বিকল্প" {
                                         match fname.name.as_str() {
@@ -2250,7 +2270,7 @@ impl Ck {
                                         Ty::Err
                                     }
                                 }
-                                Ty::Struct(sname) => {
+                                Ty::Struct(sname, _) => {
                                     // Check if it's a tuple struct (for now just return Unknown)
                                     self.err(
                                         *pos,
@@ -2302,7 +2322,7 @@ impl Ck {
     fn check_match(&mut self, m: &MatchExpr) -> Ty {
         let st = self.expr(&m.scrutinee).unwrap_or(Ty::Unknown);
         let ename = match &st {
-            Ty::Enum(n) => Some(n.clone()),
+            Ty::Enum(n, _) => Some(n.clone()),
             Ty::Unknown | Ty::Err => None,
             other => {
                 self.err(
@@ -2635,7 +2655,7 @@ impl Ck {
                         bn_num(args.len() as u32)
                     ),
                 );
-                return Ty::Struct(name.to_string());
+                return Ty::Struct(name.to_string(), vec![]);
             }
             for (i, ((fname, fty), a)) in fields.iter().zip(args.iter()).enumerate() {
                 let at = self.expr(a).unwrap_or(Ty::Unknown);
@@ -2653,7 +2673,7 @@ impl Ck {
                     );
                 }
             }
-            return Ty::Struct(name.to_string());
+            return Ty::Struct(name.to_string(), vec![]);
         }
         // এনাম variant constructor: বৃত্ত(args...) where বৃত্ত is a declared
         // variant. Unlike a struct, the result type is the *owning এনাম*,
@@ -2674,7 +2694,7 @@ impl Ck {
                         bn_num(args.len() as u32)
                     ),
                 );
-                return Ty::Enum(ename);
+                return Ty::Enum(ename, vec![]);
             }
             for (i, (pty, a)) in payload.iter().zip(args.iter()).enumerate() {
                 let at = self.expr(a).unwrap_or(Ty::Unknown);
@@ -2691,7 +2711,7 @@ impl Ck {
                     );
                 }
             }
-            return Ty::Enum(ename);
+            return Ty::Enum(ename, vec![]);
         }
         if let Some((module, item)) = name.split_once("::") {
             return self.call_stdlib(module, item, pos, args);
