@@ -214,6 +214,113 @@ pub extern "C" fn kl_rc_incref(p: *mut u8) {
     }
 }
 
+/// Closure environment slots. Slots are fixed 8-byte words, allowing numeric,
+/// floating-point, and pointer values to share one allocation.
+#[no_mangle]
+pub extern "C" fn kl_closure_env_new(count: i64) -> *mut u8 {
+    let count = count.max(0) as usize;
+    if count == 0 {
+        return std::ptr::null_mut();
+    }
+    let layout = Layout::from_size_align(count * 8, 8).unwrap();
+    unsafe {
+        let p = alloc(layout);
+        if p.is_null() {
+            std::alloc::handle_alloc_error(layout);
+        }
+        p
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn kl_closure_env_set_i64(env: *mut u8, index: i64, value: i64) {
+    if env.is_null() {
+        return;
+    }
+    unsafe {
+        (env.add((index as usize) * 8) as *mut i64).write(value);
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn kl_closure_env_set_f64(env: *mut u8, index: i64, value: f64) {
+    if env.is_null() {
+        return;
+    }
+    unsafe {
+        (env.add((index as usize) * 8) as *mut f64).write(value);
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn kl_closure_env_set_ptr(env: *mut u8, index: i64, value: *mut u8) {
+    if env.is_null() {
+        return;
+    }
+    unsafe {
+        (env.add((index as usize) * 8) as *mut *mut u8).write(value);
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn kl_closure_env_get_i64(env: *mut u8, index: i64) -> i64 {
+    if env.is_null() {
+        0
+    } else {
+        unsafe { (env.add((index as usize) * 8) as *mut i64).read() }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn kl_closure_env_get_f64(env: *mut u8, index: i64) -> f64 {
+    if env.is_null() {
+        0.0
+    } else {
+        unsafe { (env.add((index as usize) * 8) as *mut f64).read() }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn kl_closure_env_get_ptr(env: *mut u8, index: i64) -> *mut u8 {
+    if env.is_null() {
+        std::ptr::null_mut()
+    } else {
+        unsafe { (env.add((index as usize) * 8) as *mut *mut u8).read() }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn kl_closure_new(func_ptr: *mut u8, env_ptr: *mut u8) -> *mut u8 {
+    unsafe {
+        let layout = Layout::from_size_align(16, 8).unwrap();
+        let p = alloc(layout);
+        if p.is_null() {
+            std::alloc::handle_alloc_error(layout);
+        }
+        (p as *mut *mut u8).write(func_ptr);
+        (p.add(8) as *mut *mut u8).write(env_ptr);
+        p
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn kl_closure_get_func(obj: *mut u8) -> *mut u8 {
+    if obj.is_null() {
+        std::ptr::null_mut()
+    } else {
+        unsafe { (obj as *mut *mut u8).read() }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn kl_closure_get_env(obj: *mut u8) -> *mut u8 {
+    if obj.is_null() {
+        std::ptr::null_mut()
+    } else {
+        unsafe { (obj.add(8) as *mut *mut u8).read() }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Text: [rc: i64][len: i64][data: len bytes]
 // ---------------------------------------------------------------------------

@@ -230,6 +230,11 @@ fn build_functions_without_any_c_compiler() {
 }
 
 #[test]
+fn build_first_class_functions_without_any_c_compiler() {
+    assert_fixture_matches_reference("52_first_class_fn");
+}
+
+#[test]
 fn build_arrays_without_any_c_compiler() {
     assert_fixture_matches_reference("07_arrays");
 }

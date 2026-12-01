@@ -530,13 +530,15 @@ struct Binding {
 struct FnSig {
     params: Vec<Ty>,
     ret: Ty,
+    free_vars: Vec<String>, // Names of free variables (captured from enclosing scope)
 }
 
 #[derive(Debug, Default)]
 pub struct Types {
     pub expr: HashMap<usize, Ty>,
     pub decl: HashMap<usize, Ty>,
-    pub funcs: HashMap<String, (Vec<Ty>, Ty)>,
+    pub funcs: HashMap<String, (Vec<Ty>, Ty, Vec<String>)>, // (params, ret, free_vars)
+    pub free_vars: HashMap<String, Vec<(String, Ty)>>,
 }
 
 impl Types {
@@ -653,6 +655,279 @@ impl Ck {
             }
         }
         None
+    }
+
+    /// Collects free variables from a function body
+    /// Free variables = variables used but not declared in the function (not params or locals)
+    fn collect_free_vars(
+        &self,
+        body: &Block,
+        params: &[Param],
+        prog: &Program,
+    ) -> Vec<String> {
+        let mut free_vars = std::collections::HashSet::new();
+        let mut locals = std::collections::HashSet::new();
+        let mut globals = std::collections::HashSet::new();
+
+        self.collect_locals(&body.stmts, &mut locals);
+        for f in &prog.funcs {
+            globals.insert(f.name.name.clone());
+        }
+        for c in &prog.consts {
+            globals.insert(c.name.name.clone());
+        }
+        for eb in &prog.externs {
+            for ef in &eb.funcs {
+                globals.insert(ef.name.name.clone());
+            }
+        }
+
+        self.collect_free_vars_in_stmts(
+            &body.stmts,
+            params,
+            &locals,
+            &globals,
+            &mut free_vars,
+        );
+
+        let mut free_vars: Vec<String> = free_vars.into_iter().collect();
+        free_vars.sort();
+        free_vars
+    }
+
+    fn collect_locals(&self, stmts: &[Stmt], locals: &mut std::collections::HashSet<String>) {
+        for stmt in stmts {
+            match stmt {
+                Stmt::Var(v) => {
+                    locals.insert(v.name.name.clone());
+                }
+                Stmt::Const(c) => {
+                    locals.insert(c.name.name.clone());
+                }
+                Stmt::ForEach(fe) => {
+                    self.collect_pattern_names(&fe.var, locals);
+                    self.collect_locals(&fe.body.stmts, locals);
+                }
+                Stmt::While(w) => self.collect_locals(&w.body.stmts, locals),
+                Stmt::Loop(l) => self.collect_locals(&l.body.stmts, locals),
+                Stmt::If(i) => {
+                    self.collect_locals(&i.then.stmts, locals);
+                    match &i.els {
+                        Some(ElseBranch::Block(b)) => self.collect_locals(&b.stmts, locals),
+                        Some(ElseBranch::If(i2)) => self.collect_locals(&i2.then.stmts, locals),
+                        None => {}
+                    }
+                }
+                Stmt::Nested(b) => self.collect_locals(&b.stmts, locals),
+                Stmt::TryCatch(tc) => {
+                    locals.insert(tc.err_var.name.clone());
+                    self.collect_locals(&tc.body.stmts, locals);
+                    self.collect_locals(&tc.handler.stmts, locals);
+                }
+                Stmt::Match(m) => {
+                    for arm in &m.arms {
+                        self.collect_pattern_names(&arm.pattern, locals);
+                        self.collect_locals(&arm.body.stmts, locals);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn collect_pattern_names(&self, pat: &Pattern, names: &mut std::collections::HashSet<String>) {
+        match pat {
+            Pattern::Tuple(items, _) => {
+                for item in items {
+                    self.collect_pattern_names(item, names);
+                }
+            }
+            Pattern::Variant { binds, .. } => {
+                for bind in binds {
+                    names.insert(bind.name.clone());
+                }
+            }
+            Pattern::Qualified { binds, .. } => {
+                for bind in binds {
+                    names.insert(bind.name.clone());
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn collect_free_vars_in_stmts(
+        &self,
+        stmts: &[Stmt],
+        params: &[Param],
+        locals: &std::collections::HashSet<String>,
+        globals: &std::collections::HashSet<String>,
+        free_vars: &mut std::collections::HashSet<String>,
+    ) {
+        for stmt in stmts {
+            match stmt {
+                Stmt::Var(v) => self.collect_free_vars_in_expr(
+                    &v.init,
+                    params,
+                    locals,
+                    globals,
+                    free_vars,
+                ),
+                Stmt::Const(c) => self.collect_free_vars_in_expr(
+                    &c.init,
+                    params,
+                    locals,
+                    globals,
+                    free_vars,
+                ),
+                Stmt::Expr(e) => {
+                    self.collect_free_vars_in_expr(e, params, locals, globals, free_vars);
+                }
+                Stmt::Return(r) => {
+                    if let Some(e) = &r.value {
+                        self.collect_free_vars_in_expr(e, params, locals, globals, free_vars);
+                    }
+                }
+                Stmt::If(i) => {
+                    self.collect_free_vars_in_expr(&i.cond, params, locals, globals, free_vars);
+                    self.collect_free_vars_in_stmts(&i.then.stmts, params, locals, globals, free_vars);
+                    match &i.els {
+                        Some(ElseBranch::Block(b)) => {
+                            self.collect_free_vars_in_stmts(&b.stmts, params, locals, globals, free_vars)
+                        }
+                        Some(ElseBranch::If(i2)) => {
+                            self.collect_free_vars_in_expr(&i2.cond, params, locals, globals, free_vars);
+                            self.collect_free_vars_in_stmts(&i2.then.stmts, params, locals, globals, free_vars);
+                        }
+                        None => {}
+                    }
+                }
+                Stmt::Loop(l) => {
+                    self.collect_free_vars_in_expr(&l.count, params, locals, globals, free_vars);
+                    self.collect_free_vars_in_stmts(&l.body.stmts, params, locals, globals, free_vars);
+                }
+                Stmt::While(w) => {
+                    self.collect_free_vars_in_expr(&w.cond, params, locals, globals, free_vars);
+                    self.collect_free_vars_in_stmts(&w.body.stmts, params, locals, globals, free_vars);
+                }
+                Stmt::ForEach(fe) => {
+                    self.collect_free_vars_in_expr(&fe.iter, params, locals, globals, free_vars);
+                    self.collect_free_vars_in_stmts(&fe.body.stmts, params, locals, globals, free_vars);
+                }
+                Stmt::Match(m) => {
+                    self.collect_free_vars_in_expr(&m.scrutinee, params, locals, globals, free_vars);
+                    for arm in &m.arms {
+                        self.collect_free_vars_in_stmts(&arm.body.stmts, params, locals, globals, free_vars);
+                    }
+                }
+                Stmt::Nested(b) => {
+                    self.collect_free_vars_in_stmts(&b.stmts, params, locals, globals, free_vars);
+                }
+                Stmt::TryCatch(tc) => {
+                    self.collect_free_vars_in_stmts(&tc.body.stmts, params, locals, globals, free_vars);
+                    self.collect_free_vars_in_stmts(&tc.handler.stmts, params, locals, globals, free_vars);
+                }
+                Stmt::Widget(w) => {
+                    for arg in &w.args {
+                        self.collect_free_vars_in_expr(arg, params, locals, globals, free_vars);
+                    }
+                    if let Some(body) = &w.body {
+                        self.collect_free_vars_in_stmts(&body.stmts, params, locals, globals, free_vars);
+                    }
+                }
+                Stmt::Display(b) => {
+                    self.collect_free_vars_in_stmts(&b.stmts, params, locals, globals, free_vars);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn collect_free_vars_in_expr(
+        &self,
+        e: &Expr,
+        params: &[Param],
+        locals: &std::collections::HashSet<String>,
+        globals: &std::collections::HashSet<String>,
+        free_vars: &mut std::collections::HashSet<String>,
+    ) {
+        match &e.kind {
+            ExprKind::Ident(id) => {
+                let is_param = params.iter().any(|p| p.name.name == id.name);
+                let is_local = locals.contains(&id.name);
+                let is_global = globals.contains(&id.name);
+                if !is_param && !is_local && !is_global {
+                    free_vars.insert(id.name.clone());
+                }
+            }
+            ExprKind::Unary(_, inner) => {
+                self.collect_free_vars_in_expr(inner, params, locals, globals, free_vars);
+            }
+            ExprKind::Binary(_, l, r) => {
+                self.collect_free_vars_in_expr(l, params, locals, globals, free_vars);
+                self.collect_free_vars_in_expr(r, params, locals, globals, free_vars);
+            }
+            ExprKind::Assign(lv, rhs) => {
+                self.collect_free_vars_in_lvalue(lv, params, locals, globals, free_vars);
+                self.collect_free_vars_in_expr(rhs, params, locals, globals, free_vars);
+            }
+            ExprKind::FieldAssign(base, _, rhs) => {
+                if !params.iter().any(|p| p.name.name == base.name)
+                    && !locals.contains(&base.name)
+                    && !globals.contains(&base.name)
+                {
+                    free_vars.insert(base.name.clone());
+                }
+                self.collect_free_vars_in_expr(rhs, params, locals, globals, free_vars);
+            }
+            ExprKind::Postfix(base, suffixes) => {
+                self.collect_free_vars_in_expr(base, params, locals, globals, free_vars);
+                for suffix in suffixes {
+                    match suffix {
+                        Suffix::Index(ix, _) => {
+                            self.collect_free_vars_in_expr(ix, params, locals, globals, free_vars);
+                        }
+                        Suffix::Call(args, _) => {
+                            for arg in args {
+                                self.collect_free_vars_in_expr(arg, params, locals, globals, free_vars);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            ExprKind::Tuple(items) => {
+                for item in items {
+                    self.collect_free_vars_in_expr(item, params, locals, globals, free_vars);
+                }
+            }
+            ExprKind::Nested(block) => {
+                self.collect_free_vars_in_stmts(&block.stmts, params, locals, globals, free_vars);
+            }
+            ExprKind::Match(m) => {
+                self.collect_free_vars_in_expr(&m.scrutinee, params, locals, globals, free_vars);
+                for arm in &m.arms {
+                    self.collect_free_vars_in_expr(&arm.body, params, locals, globals, free_vars);
+                }
+            }
+            ExprKind::Lit(Lit::Array(items)) => {
+                for item in items {
+                    self.collect_free_vars_in_expr(item, params, locals, globals, free_vars);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn collect_free_vars_in_lvalue(
+        &self,
+        lv: &LValue,
+        params: &[Param],
+        locals: &std::collections::HashSet<String>,
+        globals: &std::collections::HashSet<String>,
+        free_vars: &mut std::collections::HashSet<String>,
+    ) {
+        self.collect_free_vars_in_expr(&lv.base, params, locals, globals, free_vars);
     }
 
     /// Rejects structs/enums that contain themselves *by value*, directly or
@@ -988,6 +1263,7 @@ impl Ck {
             let sig = FnSig {
                 params: f.params.iter().map(|p| self.resolve_type(&p.ty)).collect(),
                 ret: self.resolve_type(&f.ret),
+                free_vars: self.collect_free_vars(&f.body, &f.params, prog),
             };
             self.type_params_in_scope.clear();
             if self.funcs.insert(f.name.name.clone(), sig).is_some() {
@@ -1007,6 +1283,7 @@ impl Ck {
                 let sig = FnSig {
                     params: ef.params.iter().map(|p| self.resolve_type(&p.ty)).collect(),
                     ret: self.resolve_type(&ef.ret),
+                    free_vars: vec![], // Extern functions don't capture
                 };
                 if self.funcs.contains_key(&ef.name.name) {
                     self.err(
@@ -1020,16 +1297,35 @@ impl Ck {
             }
         }
         for f in &prog.funcs {
-            let sig = self.funcs.get(&f.name.name).unwrap();
-            let entry = (sig.params.clone(), sig.ret.clone());
+            let sig = self.funcs.get(&f.name.name).unwrap().clone();
+            let entry = (sig.params.clone(), sig.ret.clone(), sig.free_vars.clone());
             self.types.funcs.insert(f.name.name.clone(), entry);
+            let typed_free_vars = sig
+                .free_vars
+                .iter()
+                .map(|name| {
+                    let ty = prog
+                        .consts
+                        .iter()
+                        .find(|c| c.name.name == *name)
+                        .map(|c| self.resolve_type(&c.ty))
+                        .unwrap_or(Ty::Unknown);
+                    (name.clone(), ty)
+                })
+                .collect();
+            self.types
+                .free_vars
+                .insert(f.name.name.clone(), typed_free_vars);
         }
         for eb in &prog.externs {
             for ef in &eb.funcs {
                 if let Some(sig) = self.funcs.get(&ef.name.name) {
                     self.types
                         .funcs
-                        .insert(ef.name.name.clone(), (sig.params.clone(), sig.ret.clone()));
+                        .insert(
+                            ef.name.name.clone(),
+                            (sig.params.clone(), sig.ret.clone(), sig.free_vars.clone()),
+                        );
                 }
             }
         }
@@ -1105,8 +1401,8 @@ impl Ck {
         }
         if let ExprKind::Ident(h) = &args[1].kind {
             match self.types.funcs.get(&h.name) {
-                Some((params, _)) if params.is_empty() => {}
-                Some((params, _)) => self.err(
+                Some((params, _, _)) if params.is_empty() => {}
+                Some((params, _, _)) => self.err(
                     args[1].pos,
                     format!(
                         "হ্যান্ডলার '{}' শূন্য-প্যারামিটার ফাংশন হতে হবে, {}টি প্যারামিটার",
@@ -1580,8 +1876,8 @@ impl Ck {
                             if w.args.len() == 2 {
                                 if let ExprKind::Ident(h) = &w.args[1].kind {
                                     match self.types.funcs.get(&h.name) {
-                                        Some((params, _)) if params.is_empty() => {}
-                                        Some((params, _)) => self.err(
+                                        Some((params, _, _)) if params.is_empty() => {}
+                                        Some((params, _, _)) => self.err(
                                             w.args[1].pos,
                                             format!(
                                                 "হ্যান্ডলার '{}' শূন্য-প্যারামিটার ফাংশন হতে হবে, {}টি প্যারামিটার",

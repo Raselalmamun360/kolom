@@ -47,7 +47,7 @@ enum CVal {
     Enum(Value, String),
     Shared(Value, Box<Ty>),
     Map(Value, Box<Ty>, Box<Ty>),
-    Func(Value, Box<Ty>, Option<Value>),  // First-class function value + optional env ptr
+    Func(Value, Box<Ty>, Option<Value>, Vec<(String, Ty)>), // ptr, type, optional env ptr, semantic free vars
     Void,
 }
 
@@ -64,7 +64,7 @@ fn cval_value(v: &CVal) -> Value {
         | CVal::Struct(x, _)
         | CVal::Enum(x, _)
         | CVal::Map(x, _, _) => *x,
-        | CVal::Func(x, _, _) => *x,
+        | CVal::Func(x, _, _, _) => *x,
         CVal::Void => panic!("internal: void has no value"),
     }
 }
@@ -76,7 +76,7 @@ fn cval_ty(v: &CVal) -> Ty {
         CVal::Bool(_) => Ty::Bool,
         CVal::Ch(_) => Ty::Ch,
         CVal::Txt(_) => Ty::Txt,
-        CVal::Func(_, _, _) => Ty::Func(Vec::new(), Box::new(Ty::Num)),
+        CVal::Func(_, _, _, _) => Ty::Func(Vec::new(), Box::new(Ty::Num)),
         CVal::Arr(_, t) => Ty::Arr(t.clone()),
         CVal::Tuple(_, items) => Ty::Tuple(items.clone()),
         CVal::Shared(_, t) => Ty::Shared(t.clone()),
@@ -184,6 +184,8 @@ struct FuncInfo {
     id: FuncId,
     params: Vec<Ty>,
     ret: Ty,
+    free_vars: Vec<(String, Ty)>,
+    is_extern: bool,
 }
 
 #[derive(Clone)]
@@ -482,6 +484,7 @@ impl Gen {
             | Ty::Struct(_, _)
             | Ty::Enum(_, _)
             | Ty::Map(_, _) => vec![self.clif_ty_of(ty)],
+            Ty::Func(_, _) => vec![self.ptr_ty],
             other => return Err(format!("M3 codegen: টাইপ '{}' এখনো সমর্থিত নয়", other)),
         })
     }
@@ -512,6 +515,12 @@ impl Gen {
             Ty::Struct(name, _) => CVal::Struct(v, name.clone()),
             Ty::Enum(name, _) => CVal::Enum(v, name.clone()),
             Ty::Map(k, val) => CVal::Map(v, k.clone(), val.clone()),
+            Ty::Func(params, ret) => CVal::Func(
+                v,
+                Box::new(Ty::Func(params.clone(), ret.clone())),
+                None,
+                Vec::new(),
+            ),
             _ => unreachable!("M3 codegen: unsupported wrapped type"),
         }
     }
@@ -698,7 +707,9 @@ impl Gen {
                     .declare_func_in_func(layout.full_decref_id, b.func);
                 b.ins().func_addr(self.ptr_ty, f)
             }
-            _ => return Err("M2 codegen: এই উপাদান টাইপ এখনো সমর্থিত নয়".into()),
+            Ty::Func(_, _) | Ty::Map(_, _) | Ty::Null | Ty::Unknown | Ty::Err => {
+                b.ins().iconst(self.ptr_ty, 0)
+            }
         })
     }
 
@@ -1677,7 +1688,7 @@ impl Gen {
                 let f = self.module.declare_func_in_func(self.print_text, b.func);
                 b.ins().call(f, &[val]);
             }
-            CVal::Func(_, _, _) => return Err("M3 codegen: ফাংশনটি প্রিন্ট করা যায় না".into()),
+            CVal::Func(_, _, _, _) => return Err("M3 codegen: ফাংশনটি প্রিন্ট করা যায় না".into()),
             CVal::Txt(p) => {
                 let f = self.module.declare_func_in_func(self.print_text, b.func);
                 b.ins().call(f, &[p]);
@@ -1738,7 +1749,7 @@ impl Gen {
             CVal::Bool(x) => self.call_rt(b, "kl_bool_to_text", &[x]),
             CVal::Ch(x) => self.call_rt(b, "kl_char_to_text", &[x]),
             CVal::Txt(p) => p,
-            CVal::Func(_, _, _) => return Err("M3 codegen: ফাংশনটি প্রিন্ট করা যায় না".into()),
+            CVal::Func(_, _, _, _) => return Err("M3 codegen: ফাংশনটি প্রিন্ট করা যায় না".into()),
             CVal::Shared(ptr, inner_ty) => {
                 let pf = self
                     .module
@@ -2026,8 +2037,25 @@ impl Gen {
             let v = self.lower_expr_for_binding(b, a, env)?;
             cargs.push(cval_value(&v));
         }
+        if info.is_extern {
+            let local = self.module.declare_func_in_func(info.id, b.func);
+            let call = b.ins().call(local, &cargs);
+            let results = b.inst_results(call).to_vec();
+            return Ok(match info.ret {
+                Ty::Null => CVal::Void,
+                other => self.wrap_cval(&other, results[0]),
+            });
+        }
+        let mut sig = self.make_signature(&info.params, &info.ret)?;
+        if !info.free_vars.is_empty() {
+            let closure_env = self.capture_closure_env(b, &info.free_vars, env);
+            cargs.push(closure_env);
+            sig.params.push(AbiParam::new(self.ptr_ty));
+        }
+        let sig_ref = b.func.import_signature(sig);
         let local = self.module.declare_func_in_func(info.id, b.func);
-        let call = b.ins().call(local, &cargs);
+        let func_ptr = b.ins().func_addr(self.ptr_ty, local);
+        let call = b.ins().call_indirect(sig_ref, func_ptr, &cargs);
         let results = b.inst_results(call).to_vec();
         Ok(match info.ret {
             Ty::Null => CVal::Void,
@@ -2044,27 +2072,43 @@ impl Gen {
         args: &[Expr],
         env: &mut Env,
     ) -> Result<CVal, String> {
-        let (func_ptr, func_ty, _env_ptr) = match func_val {
-            CVal::Func(ptr, ty, env) => (ptr, *ty, env),
+        let (func_ptr, func_ty, env_ptr, free_vars) = match func_val {
+            CVal::Func(ptr, ty, env, free_vars) => (ptr, *ty, env, free_vars),
             _ => return Err("M8 codegen: first-class function value required".into()),
         };
+        let actual_func_ptr = self.call_rt(b, "kl_closure_get_func", &[func_ptr]);
+        let actual_env_ptr = self.call_rt(b, "kl_closure_get_env", &[func_ptr]);
+        let actual_env_ptr = if env_ptr.is_some() {
+            env_ptr.unwrap()
+        } else {
+            actual_env_ptr
+        };
+        let _ = free_vars;
 
-        let Ty::Func(param_tys, ret_ty) = func_ty else {
+        let Ty::Func(_, ret_ty) = func_ty else {
             return Err("M8 codegen: function type required".into());
         };
 
         let mut cargs: Vec<Value> = Vec::new();
+        let mut arg_types: Vec<Ty> = Vec::new();
         for a in args {
             let v = self.lower_expr_for_binding(b, a, env)?;
+            arg_types.push(cval_ty(&v));
             cargs.push(cval_value(&v));
+        }
+        if !free_vars.is_empty() {
+            cargs.push(actual_env_ptr);
         }
 
         // Create signature for indirect call
-        let sig = self.make_signature(&param_tys, &ret_ty)?;
+        let mut sig = self.make_signature(&arg_types, &ret_ty)?;
+        if !free_vars.is_empty() {
+            sig.params.push(AbiParam::new(self.ptr_ty));
+        }
         let sig_ref = b.func.import_signature(sig);
 
         // Direct call to function pointer
-        let call = b.ins().call_indirect(sig_ref, func_ptr, &cargs);
+        let call = b.ins().call_indirect(sig_ref, actual_func_ptr, &cargs);
         let results = b.inst_results(call).to_vec();
         Ok(match *ret_ty {
             Ty::Null => CVal::Void,
@@ -2392,6 +2436,63 @@ impl Gen {
         }
     }
 
+    fn capture_closure_env(
+        &mut self,
+        b: &mut FunctionBuilder,
+        free_vars: &[(String, Ty)],
+        env: &Env,
+    ) -> Value {
+        let count = b.ins().iconst(types::I64, free_vars.len() as i64);
+        let closure_env = self.call_rt(b, "kl_closure_env_new", &[count]);
+        if free_vars.is_empty() {
+            return closure_env;
+        }
+
+        for (index, (name, ty)) in free_vars.iter().enumerate() {
+            let Some(sym) = env.lookup(name) else {
+                continue;
+            };
+            let value = b.use_var(sym.var);
+            let index = b.ins().iconst(types::I64, index as i64);
+            match ty {
+                Ty::Dec => {
+                    self.call_rt_void(
+                        b,
+                        "kl_closure_env_set_f64",
+                        &[closure_env, index, value],
+                    );
+                }
+                Ty::Num | Ty::Bool | Ty::Ch => {
+                    self.call_rt_void(
+                        b,
+                        "kl_closure_env_set_i64",
+                        &[closure_env, index, value],
+                    );
+                }
+                Ty::Txt | Ty::Arr(_) | Ty::Tuple(_) | Ty::Shared(_)
+                | Ty::Struct(_, _) | Ty::Enum(_, _) | Ty::Map(_, _) | Ty::Func(_, _) => {
+                    if matches!(ty, Ty::Txt | Ty::Arr(_) | Ty::Shared(_) | Ty::Struct(_, _) | Ty::Enum(_, _)) {
+                        self.call_rt_void(b, "kl_rc_incref", &[value]);
+                    }
+                    self.call_rt_void(
+                        b,
+                        "kl_closure_env_set_ptr",
+                        &[closure_env, index, value],
+                    );
+                }
+                Ty::Unknown => {
+                    self.call_rt_void(
+                        b,
+                        "kl_closure_env_set_ptr",
+                        &[closure_env, index, value],
+                    );
+                }
+                Ty::Null | Ty::Err => {}
+            }
+        }
+        closure_env
+    }
+
     fn lower_expr(
         &mut self,
         b: &mut FunctionBuilder,
@@ -2411,7 +2512,7 @@ impl Gen {
                         // For now, store None - the Option<Value> field is reserved for future closure support.
                         // When closure support is implemented, this will capture the free variables
                         // from the enclosing scope.
-                        return Ok(CVal::Func(v, Box::new(ty.clone()), None));
+                        return Ok(CVal::Func(v, Box::new(ty.clone()), None, Vec::new()));
                     }
                     return Ok(self.wrap_cval(ty, v));
                 }
@@ -2424,6 +2525,32 @@ impl Gen {
                 }
                 if let Some(init) = self.consts.get(&id.name).cloned() {
                     return self.lower_expr(b, &init, env);
+                }
+                if let Some(info) = self.funcs.get(&id.name).cloned() {
+                    let fref = self.module.declare_func_in_func(info.id, b.func);
+                    let ptr = b.ins().func_addr(self.ptr_ty, fref);
+                    let ty = Ty::Func(info.params.clone(), Box::new(info.ret.clone()));
+                    let closure_env = if info.is_extern {
+                        None
+                    } else if info.free_vars.is_empty() {
+                        Some(b.ins().iconst(self.ptr_ty, 0))
+                    } else {
+                        Some(self.capture_closure_env(b, &info.free_vars, env))
+                    };
+                    let closure_ptr = match closure_env.clone() {
+                        Some(env_ptr) => self.call_rt(
+                            b,
+                            "kl_closure_new",
+                            &[ptr, env_ptr],
+                        ),
+                        None => ptr,
+                    };
+                    return Ok(CVal::Func(
+                        closure_ptr,
+                        Box::new(ty),
+                        closure_env,
+                        info.free_vars.clone(),
+                    ));
                 }
                 Err(format!("অজানা ভ্যারিয়েবল '{}'", id.name))
             }
@@ -2594,7 +2721,7 @@ impl Gen {
                 // If the base expression evaluates to a function value, call it
                 if let [Suffix::Call(args, _)] = suffixes.as_slice() {
                     let func_val = self.lower_expr(b, base, env)?;
-                    if let CVal::Func(_, _, _) = func_val {
+                    if let CVal::Func(_, _, _, _) = func_val {
                         return self.lower_call_first_class(b, func_val, args, env);
                     }
                 }
@@ -4719,7 +4846,10 @@ impl Gen {
             .get(name)
             .cloned()
             .expect("function was pre-declared");
-        let sig = self.make_signature(&info.params, &info.ret)?;
+        let mut sig = self.make_signature(&info.params, &info.ret)?;
+        if !info.free_vars.is_empty() {
+            sig.params.push(AbiParam::new(self.ptr_ty));
+        }
         let mut ctx = self.module.make_context();
         ctx.func.signature = sig;
         let mut fbx = FunctionBuilderContext::new();
@@ -4738,6 +4868,29 @@ impl Gen {
                 let sym = self.bind_param(&mut b, pty, &block_params, &mut pidx);
                 env.insert(p.name.name.clone(), sym);
             }
+            if !info.free_vars.is_empty() {
+                let closure_env = block_params[pidx];
+                for (index, (name, ty)) in info.free_vars.iter().enumerate() {
+                let clif_ty = self.clif_ty_of(ty);
+                let var = b.declare_var(clif_ty);
+                let index_value = b.ins().iconst(types::I64, index as i64);
+                let value = match ty {
+                    Ty::Dec => self.call_rt(&mut b, "kl_closure_env_get_f64", &[closure_env, index_value]),
+                    Ty::Num | Ty::Bool | Ty::Ch => {
+                        self.call_rt(&mut b, "kl_closure_env_get_i64", &[closure_env, index_value])
+                    }
+                    Ty::Txt | Ty::Arr(_) | Ty::Tuple(_) | Ty::Shared(_)
+                    | Ty::Struct(_, _) | Ty::Enum(_, _) | Ty::Map(_, _) | Ty::Func(_, _) => {
+                        self.call_rt(&mut b, "kl_closure_env_get_ptr", &[closure_env, index_value])
+                    }
+                    Ty::Null | Ty::Unknown | Ty::Err => {
+                        b.ins().iconst(self.ptr_ty, 0)
+                    }
+                };
+                b.def_var(var, value);
+                env.insert(name.clone(), Sym { ty: ty.clone(), var });
+                }
+            }
 
             let mut loops: Vec<LoopCtx> = Vec::new();
             let term = self.lower_stmts(&mut b, &body.stmts, &mut env, &mut loops)?;
@@ -4750,7 +4903,7 @@ impl Gen {
         }
         self.module
             .define_function(info.id, &mut ctx)
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| format!("{}:\n{}", e, ctx.func.display()))?;
         self.module.clear_context(&mut ctx);
         Ok(())
     }
@@ -4852,7 +5005,7 @@ impl Gen {
         }
         self.module
             .define_function(main_id, &mut ctx)
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| format!("{}:\n{}", e, ctx.func.display()))?;
         self.module.clear_context(&mut ctx);
         Ok(())
     }
@@ -5097,7 +5250,7 @@ pub fn emit(prog: &Program) -> Result<Vec<u8>, String> {
 
 /// As `emit`, but generating code for an explicit target.
 pub fn emit_for(prog: &Program, target: crate::link::Target) -> Result<Vec<u8>, String> {
-    let diags = kolom_sema::analyze(prog);
+    let (diags, sema_types) = kolom_sema::analyze_typed(prog);
     if !diags.is_empty() {
         let msgs: Vec<String> = diags
             .iter()
@@ -5171,6 +5324,17 @@ pub fn emit_for(prog: &Program, target: crate::link::Target) -> Result<Vec<u8>, 
     let i8t = types::I8;
     #[rustfmt::skip]
     let stdlib_imports: &[(&str, &[ClifType], &[ClifType])] = &[
+        // Closure environments
+        ("kl_closure_env_new", &[i64t], &[ptr_ty]),
+        ("kl_closure_env_set_i64", &[ptr_ty, i64t, i64t], &[]),
+        ("kl_closure_env_set_f64", &[ptr_ty, i64t, f64t], &[]),
+        ("kl_closure_env_set_ptr", &[ptr_ty, i64t, ptr_ty], &[]),
+        ("kl_closure_env_get_i64", &[ptr_ty, i64t], &[i64t]),
+        ("kl_closure_env_get_f64", &[ptr_ty, i64t], &[f64t]),
+        ("kl_closure_env_get_ptr", &[ptr_ty, i64t], &[ptr_ty]),
+        ("kl_closure_new", &[ptr_ty, ptr_ty], &[ptr_ty]),
+        ("kl_closure_get_func", &[ptr_ty], &[ptr_ty]),
+        ("kl_closure_get_env", &[ptr_ty], &[ptr_ty]),
         // গণিত
         ("kl_math_abs", &[i64t], &[i64t]),
         ("kl_math_fabs", &[f64t], &[f64t]),
@@ -5579,8 +5743,13 @@ pub fn emit_for(prog: &Program, target: crate::link::Target) -> Result<Vec<u8>, 
             .module
             .declare_function(&mangle(&f.name.name), Linkage::Local, &sig)
             .map_err(|e| e.to_string())?;
+        let free_vars = sema_types
+            .free_vars
+            .get(&f.name.name)
+            .cloned()
+            .unwrap_or_default();
         gen.funcs
-            .insert(f.name.name.clone(), FuncInfo { id, params, ret });
+            .insert(f.name.name.clone(), FuncInfo { id, params, ret, free_vars, is_extern: false });
     }
 
     // এক্সটার্ন ফাংশন — declared as a Cranelift *import* (the symbol is
@@ -5605,7 +5774,7 @@ pub fn emit_for(prog: &Program, target: crate::link::Target) -> Result<Vec<u8>, 
                 .declare_function(&ef.name.name, Linkage::Import, &sig)
                 .map_err(|e| e.to_string())?;
             gen.funcs
-                .insert(ef.name.name.clone(), FuncInfo { id, params, ret });
+                .insert(ef.name.name.clone(), FuncInfo { id, params, ret, free_vars: vec![], is_extern: true });
         }
     }
 
