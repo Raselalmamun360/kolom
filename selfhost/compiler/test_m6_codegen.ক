@@ -15,10 +15,10 @@
     ধরি exe_path = kl_codegen_compile(source)
 
     // Check if compilation succeeded
-    যদি exe_path != ফাঁকা {
+    যদি (exe_path != ফাঁকা) {
         kl_print_text("Compilation successful!")
         kl_print_text(exe_path)
-    } অথবা {
+    } নাহলে {
         kl_print_text("Compilation failed")
     }
 

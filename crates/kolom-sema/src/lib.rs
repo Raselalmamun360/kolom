@@ -563,6 +563,12 @@ fn unify(a: &Ty, b: &Ty) -> bool {
         (Ty::Tuple(xs), Ty::Tuple(ys)) => {
             xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| unify(x, y))
         }
+        (Ty::Struct(n1, a1), Ty::Struct(n2, a2)) => {
+            n1 == n2 && a1.len() == a2.len() && a1.iter().zip(a2).all(|(x, y)| unify(x, y))
+        }
+        (Ty::Enum(n1, a1), Ty::Enum(n2, a2)) => {
+            n1 == n2 && a1.len() == a2.len() && a1.iter().zip(a2).all(|(x, y)| unify(x, y))
+        }
         _ => a == b,
     }
 }
@@ -3070,6 +3076,27 @@ impl Ck {
                         ),
                     );
                 }
+            }
+            // Infer generic type arguments from actual argument types for generic
+            // enums like `বিকল্প<T>`: map each type parameter in the payload to
+            // the corresponding actual argument type.
+            let nparams = self.enum_type_params.get(&ename).copied().unwrap_or(0);
+            if nparams > 0 {
+                let mut inferred: Vec<Ty> = Vec::new();
+                for (pty, a) in payload.iter().zip(args.iter()) {
+                    let at = self.expr(a).unwrap_or(Ty::Unknown);
+                    if let Ty::Struct(tname, targs) = pty {
+                        if targs.is_empty() && self.type_params_in_scope.contains(tname) {
+                            inferred.push(at);
+                            continue;
+                        }
+                    }
+                    inferred.push(Ty::Unknown);
+                }
+                while inferred.len() < nparams {
+                    inferred.push(Ty::Unknown);
+                }
+                return Ty::Enum(ename, inferred);
             }
             return Ty::Enum(ename, vec![]);
         }

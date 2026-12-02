@@ -276,8 +276,19 @@ fn resolve_type(te: &TypeExpr, enum_names: &HashSet<String>) -> Ty {
             "অক্ষর" => Ty::Ch,
             "ফাঁকা" => Ty::Null,
             other if enum_names.contains(other) => Ty::Enum(other.to_string(), vec![]),
+            // Single-character names are generic type parameters (T, K, V, ...)
+            // — treat as Unknown so codegen doesn't fail looking up a struct.
+            other if other.len() == 1 => Ty::Unknown,
             other => Ty::Struct(other.to_string(), vec![]),
         },
+        TypeExpr::Generic(id, args) => {
+            let resolved: Vec<Ty> = args.iter().map(|a| resolve_type(a, enum_names)).collect();
+            if enum_names.contains(&id.name) {
+                Ty::Enum(id.name.clone(), resolved)
+            } else {
+                Ty::Struct(id.name.clone(), resolved)
+            }
+        }
         TypeExpr::Array(inner) => Ty::Arr(Box::new(resolve_type(inner, enum_names))),
         TypeExpr::Shared(inner) => Ty::Shared(Box::new(resolve_type(inner, enum_names))),
         TypeExpr::Map(k, v) => Ty::Map(
@@ -487,7 +498,9 @@ impl Gen {
             | Ty::Struct(_, _)
             | Ty::Enum(_, _)
             | Ty::Map(_, _)
-            | Ty::Func(_, _) => vec![self.clif_ty_of(ty)],
+            | Ty::Func(_, _)
+            | Ty::Unknown
+            | Ty::Err => vec![self.clif_ty_of(ty)],
             other => return Err(format!("M3 codegen: টাইপ '{}' এখনো সমর্থিত নয়", other)),
         })
     }
@@ -524,6 +537,7 @@ impl Gen {
                 None,
                 Vec::new(),
             ),
+            Ty::Unknown | Ty::Err => CVal::Num(v),
             _ => unreachable!("M3 codegen: unsupported wrapped type"),
         }
     }
@@ -1552,7 +1566,7 @@ impl Gen {
         for (index, (arg, expected_ty)) in args.iter().zip(&variant.payload).enumerate() {
             self.ensure_type_layouts(expected_ty)?;
             let value = self.lower_expr_for_binding(b, arg, env)?;
-            if cval_ty(&value) != *expected_ty {
+            if !matches!(expected_ty, Ty::Unknown | Ty::Err) && cval_ty(&value) != *expected_ty {
                 return Err(format!(
                     "'{}' ভ্যারিয়েন্টের {} নম্বর আর্গুমেন্টের টাইপ মেলে না",
                     variant.name,
@@ -2232,7 +2246,7 @@ impl Gen {
                 let result = self.lower_expr_for_binding(b, &arm.body, env)?;
                 let ty = cval_ty(&result);
                 if let Some(previous) = &result_ty {
-                    if previous != &ty {
+                    if !matches!(previous, Ty::Unknown | Ty::Err) && !matches!(ty, Ty::Unknown | Ty::Err) && previous != &ty {
                         return Err(format!(
                             "'মিলাও'-এর শাখাগুলোর ফলের টাইপ এক নয়: '{}' এবং '{}'",
                             previous, ty

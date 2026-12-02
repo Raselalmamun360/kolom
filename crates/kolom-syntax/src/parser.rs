@@ -1104,6 +1104,7 @@ impl P {
             return None;
         }
         let save_p = self.p;
+        let save_diags = self.diags.len();
         self.bump(); // consume '<'
         let mut args = Vec::new();
         if !self.at_op(">") {
@@ -1116,10 +1117,12 @@ impl P {
         }
         if !self.eat_op(">") {
             self.p = save_p;
+            self.diags.truncate(save_diags);
             return None;
         }
         if !self.at_op("(") {
             self.p = save_p;
+            self.diags.truncate(save_diags);
             return None;
         }
         Some(args)
