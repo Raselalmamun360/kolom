@@ -383,6 +383,7 @@ name = "kolom-interp"
 version = "0.1.0"
 dependencies = [
  "kolom-lexer",
+ "kolom-sema",
  "kolom-syntax",
 ]
 

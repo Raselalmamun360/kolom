@@ -174,7 +174,10 @@ pub enum UnaryOp {
 
 #[derive(Debug, Clone)]
 pub enum Suffix {
-    Call(Vec<Expr>, Pos),
+    /// `f<T1, T2>(args)` — explicit type arguments at a call site.
+    /// Carried alongside the value arguments; codegen uses them to
+    /// monomorphize (generate a per-instantiation function).
+    Call(Vec<TypeExpr>, Vec<Expr>, Pos),
     Index(Box<Expr>, Pos),
     Field(Ident),
     TupleIndex(u32, Pos), // For .০, .১ etc. tuple field access

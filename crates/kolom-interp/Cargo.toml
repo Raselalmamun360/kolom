@@ -7,3 +7,4 @@ license = "MIT OR Apache-2.0"
 [dependencies]
 kolom-lexer = { path = "../kolom-lexer" }
 kolom-syntax = { path = "../kolom-syntax" }
+kolom-sema = { path = "../kolom-sema" }

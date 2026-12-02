@@ -936,7 +936,7 @@ impl Ck {
                         Suffix::Index(ix, _) => {
                             self.collect_free_vars_in_expr(ix, params, locals, globals, free_vars);
                         }
-                        Suffix::Call(args, _) => {
+                        Suffix::Call(_, args, _) => {
                             for arg in args {
                                 self.collect_free_vars_in_expr(arg, params, locals, globals, free_vars);
                             }
@@ -2441,7 +2441,7 @@ impl Ck {
                 };
                 for s in sfx {
                     match s {
-                        Suffix::Call(args, cpos) => {
+                        Suffix::Call(type_args, args, cpos) => {
                             let name = match callable.take() {
                                 Some(n) => n,
                                 None => {

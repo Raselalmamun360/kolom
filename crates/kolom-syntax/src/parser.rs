@@ -1095,11 +1095,58 @@ impl P {
         self.parse_postfix()
     }
 
+    /// Try to parse explicit type arguments `<T1, T2, ...>` at a call site.
+    /// Returns `Some(args)` only if `<...>` is immediately followed by `(`
+    /// (i.e. it really is `f<T>(args)`, not `a < b` comparison). On failure
+    /// restores `self.p` so the caller can re-parse at a lower precedence.
+    fn try_parse_call_type_args(&mut self) -> Option<Vec<TypeExpr>> {
+        if !self.at_op("<") {
+            return None;
+        }
+        let save_p = self.p;
+        self.bump(); // consume '<'
+        let mut args = Vec::new();
+        if !self.at_op(">") {
+            loop {
+                args.push(self.parse_type());
+                if !self.eat_op(",") {
+                    break;
+                }
+            }
+        }
+        if !self.eat_op(">") {
+            self.p = save_p;
+            return None;
+        }
+        if !self.at_op("(") {
+            self.p = save_p;
+            return None;
+        }
+        Some(args)
+    }
+
     fn parse_postfix(&mut self) -> Expr {
         let base = self.parse_primary();
         let mut sfx = Vec::new();
         loop {
-            if self.at_op("(") {
+            // Explicit type arguments: `f<T1, T2>(args)` — only when `<...>`
+            // is immediately followed by `(`, otherwise it's a comparison
+            // operator that belongs at the relational level.
+            if let Some(type_args) = self.try_parse_call_type_args() {
+                let pos = self.pos();
+                self.bump(); // consume '('
+                let mut args = Vec::new();
+                if !self.at_op(")") {
+                    loop {
+                        args.push(self.parse_expr());
+                        if !self.eat_op(",") {
+                            break;
+                        }
+                    }
+                }
+                self.expect_op(")");
+                sfx.push(Suffix::Call(type_args, args, pos));
+            } else if self.at_op("(") {
                 let pos = self.pos();
                 self.bump();
                 let mut args = Vec::new();
@@ -1112,7 +1159,7 @@ impl P {
                     }
                 }
                 self.expect_op(")");
-                sfx.push(Suffix::Call(args, pos));
+                sfx.push(Suffix::Call(Vec::new(), args, pos));
             } else if self.at_op("[") {
                 let pos = self.pos();
                 self.bump();

@@ -708,7 +708,7 @@ impl<'o> Interp<'o> {
                 }
                 for s in sfx {
                     match s {
-                        Suffix::Call(args, cpos) => {
+                        Suffix::Call(_, args, cpos) => {
                             let (nm, npos) = match name.take() {
                                 Some(x) => x,
                                 None => {
@@ -1061,7 +1061,7 @@ impl<'o> Interp<'o> {
                                 ))
                             }
                         },
-                        Suffix::Call(args, pos) => match current {
+                        Suffix::Call(_, args, pos) => match current {
                             Value::Func(function) => {
                                 let label = function.name.name.clone();
                                 self.call_func_decl(&function, &label, *pos, args)?
@@ -1121,7 +1121,7 @@ impl<'o> Interp<'o> {
                             format!("'{}' টাইপের উপর টাপল ইন্ডেক্স অ্যাক্সেস করা যায় না", other),
                         )),
                     },
-                    Suffix::Call(_, pos) => Err(err(*pos, "কলের ফল নির্ধারণযোগ্য নয়")),
+                    Suffix::Call(_, _, pos) => Err(err(*pos, "কলের ফল নির্ধারণযোগ্য নয়")),
                 }
             }
             _ => Err(err(target.base.pos, "জটিল lvalue এখনো সমর্থিত নয়")),
@@ -1295,7 +1295,7 @@ impl<'o> Interp<'o> {
                 if self.funcs.contains_key(&key) {
                     return self.call(&key, hpos, &[]);
                 }
-                return Err(err(hpos, format!("অজানা হ্যান্ডলার ফাংশন '{}'", key)));
+                return Err(err(hpos, format!("অজানা হ্যান্ডলার ফাংশন '{}' — ফাংশন নাম সঠিক করুন বা `চেষ্টা`/`ধরো` ব্লক ব্যবহার করুন", key)));
             }
             return Err(err(pos, "'টিক'-এর দ্বিতীয় আর্গুমেন্ট হ্যান্ডলার ফাংশনের নাম"));
         }

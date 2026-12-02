@@ -327,7 +327,7 @@ fn resolve_type(te: &TypeExpr, enum_names: &HashSet<String>) -> Ty {
 fn is_map_new_call(e: &Expr) -> bool {
     matches!(&e.kind, ExprKind::Postfix(base, suffixes)
         if matches!(&base.kind, ExprKind::Ident(id) if id.name == "ম্যাপ_তৈরি")
-        && matches!(suffixes.as_slice(), [Suffix::Call(a, _)] if a.is_empty()))
+        && matches!(suffixes.as_slice(), [Suffix::Call(_, args, _)] if suffixes.len() == 1))
 }
 
 fn hex(name: &str) -> String {
@@ -2571,7 +2571,7 @@ impl Gen {
                     return self.lower_expr(b, base, env);
                 }
                 if let ExprKind::Ident(id) = &base.kind {
-                    if let [Suffix::Call(args, _)] = suffixes.as_slice() {
+                    if let [Suffix::Call(_, args, _)] = suffixes.as_slice() {
                         match id.name.as_str() {
                             "লেখো" => return self.lower_print(b, args, env),
                             "দৈর্ঘ্য" => return self.lower_length(b, args, env),
@@ -2633,7 +2633,7 @@ impl Gen {
                     }
                 }
                 if let ExprKind::Qualified { module, name } = &base.kind {
-                    if let [Suffix::Call(args, _)] = suffixes.as_slice() {
+                    if let [Suffix::Call(_, args, _)] = suffixes.as_slice() {
                         // struct_var.field(...) isn't a thing in Kolom (no
                         // first-class functions), so Qualified+Call is
                         // unambiguously a stdlib module call.
@@ -2712,7 +2712,7 @@ impl Gen {
                 // stdlib functions (match table on (module, item)).
                 if let ExprKind::Ident(id) = &base.kind {
                     if suffixes.len() == 2 {
-                        if let [Suffix::Field(func_name), Suffix::Call(args, _)] =
+                        if let [Suffix::Field(func_name), Suffix::Call(_, args, _)] =
                             suffixes.as_slice()
                         {
                             return self.lower_stdlib_call(b, &id.name, &func_name.name, args, env);
@@ -2721,7 +2721,7 @@ impl Gen {
                 }
                 // First-class function call: expr(args)
                 // If the base expression evaluates to a function value, call it
-                if let [Suffix::Call(args, _)] = suffixes.as_slice() {
+                if let [Suffix::Call(_, args, _)] = suffixes.as_slice() {
                     let func_val = self.lower_expr(b, base, env)?;
                     if let CVal::Func(_, _, _, _) = func_val {
                         return self.lower_call_first_class(b, func_val, args, env);

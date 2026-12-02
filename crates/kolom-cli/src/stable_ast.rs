@@ -124,7 +124,7 @@ fn lit(out: &mut String, value: &Lit) {
 
 fn suffix(out: &mut String, value: &Suffix) {
     match value {
-        Suffix::Call(args, pos) => {
+        Suffix::Call(_, args, pos) => {
             begin(out, "suffix_call", Some(*pos));
             for arg in args {
                 expr(out, arg);
