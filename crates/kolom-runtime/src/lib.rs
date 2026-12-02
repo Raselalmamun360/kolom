@@ -2,8 +2,8 @@ pub mod console;
 pub mod ui;
 
 use std::alloc::{alloc, dealloc, realloc, Layout};
+use std::ffi::{CStr, CString};
 use std::io::{Read, Write};
-use std::ffi::{CString, CStr};
 use std::os::raw::c_char;
 
 fn write_line(bytes: &[u8]) {
@@ -218,87 +218,144 @@ pub extern "C" fn kl_rc_incref(p: *mut u8) {
 /// floating-point, and pointer values to share one allocation.
 #[no_mangle]
 pub extern "C" fn kl_closure_env_new(count: i64) -> *mut u8 {
-    let count = count.max(0) as usize;
-    if count == 0 {
+    if count <= 0 {
         return std::ptr::null_mut();
     }
-    let layout = Layout::from_size_align(count * 8, 8).unwrap();
+    let count = count as usize;
+    let Some(size) = count.checked_mul(16).and_then(|n| n.checked_add(8)) else {
+        return std::ptr::null_mut();
+    };
+    let Ok(layout) = Layout::from_size_align(size, 8) else {
+        return std::ptr::null_mut();
+    };
     unsafe {
         let p = alloc(layout);
         if p.is_null() {
             std::alloc::handle_alloc_error(layout);
+        }
+        (p as *mut i64).write(count as i64);
+        for index in 0..count {
+            let slot = p.add(8 + index * 16);
+            (slot as *mut *mut u8).write(std::ptr::null_mut());
+            (slot.add(8) as *mut i64).write(0);
         }
         p
     }
 }
 
 #[no_mangle]
-pub extern "C" fn kl_closure_env_set_i64(env: *mut u8, index: i64, value: i64) {
+pub extern "C" fn kl_closure_env_free(env: *mut u8) {
     if env.is_null() {
         return;
     }
     unsafe {
-        (env.add((index as usize) * 8) as *mut i64).write(value);
+        let count = (*(env as *mut i64)).max(0) as usize;
+        let mut slot = env.add(8);
+        for _ in 0..count {
+            closure_env_drop_slot(slot);
+            slot = slot.add(16);
+        }
+        let layout = Layout::from_size_align(8 + count * 16, 8).unwrap();
+        dealloc(env, layout);
+    }
+}
+
+fn closure_env_count(env: *mut u8) -> usize {
+    if env.is_null() {
+        0
+    } else {
+        unsafe { (*(env as *const i64)).max(0) as usize }
+    }
+}
+
+unsafe fn closure_env_drop_slot(slot: *mut u8) {
+    let drop_addr = (slot as *mut i64).read();
+    let value = (slot.add(8) as *mut u64).read();
+    (slot as *mut i64).write(0);
+    (slot.add(8) as *mut u64).write(0);
+    if drop_addr != 0 {
+        let drop_fn: extern "C" fn(*mut u8) = std::mem::transmute(drop_addr as usize);
+        drop_fn(value as usize as *mut u8);
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn kl_closure_env_set_i64(env: *mut u8, index: i64, value: i64) {
+    if env.is_null() || index < 0 || index as usize >= closure_env_count(env) {
+        return;
+    }
+    unsafe {
+        let slot = env.add(8 + (index as usize) * 16);
+        closure_env_drop_slot(slot);
+        (slot as *mut i64).write(0);
+        (slot.add(8) as *mut i64).write(value);
     }
 }
 
 #[no_mangle]
 pub extern "C" fn kl_closure_env_set_f64(env: *mut u8, index: i64, value: f64) {
-    if env.is_null() {
+    if env.is_null() || index < 0 || index as usize >= closure_env_count(env) {
         return;
     }
     unsafe {
-        (env.add((index as usize) * 8) as *mut f64).write(value);
+        let slot = env.add(8 + (index as usize) * 16);
+        closure_env_drop_slot(slot);
+        (slot as *mut i64).write(0);
+        (slot.add(8) as *mut f64).write(value);
     }
 }
 
 #[no_mangle]
-pub extern "C" fn kl_closure_env_set_ptr(env: *mut u8, index: i64, value: *mut u8) {
-    if env.is_null() {
+pub extern "C" fn kl_closure_env_set_ptr(env: *mut u8, index: i64, value: *mut u8, drop_addr: i64) {
+    if env.is_null() || index < 0 || index as usize >= closure_env_count(env) {
         return;
     }
     unsafe {
-        (env.add((index as usize) * 8) as *mut *mut u8).write(value);
+        let slot = env.add(8 + (index as usize) * 16);
+        closure_env_drop_slot(slot);
+        (slot as *mut i64).write(drop_addr);
+        (slot.add(8) as *mut *mut u8).write(value);
     }
 }
 
 #[no_mangle]
 pub extern "C" fn kl_closure_env_get_i64(env: *mut u8, index: i64) -> i64 {
-    if env.is_null() {
+    if env.is_null() || index < 0 || index as usize >= closure_env_count(env) {
         0
     } else {
-        unsafe { (env.add((index as usize) * 8) as *mut i64).read() }
+        unsafe { (env.add(16 + (index as usize) * 16) as *mut i64).read() }
     }
 }
 
 #[no_mangle]
 pub extern "C" fn kl_closure_env_get_f64(env: *mut u8, index: i64) -> f64 {
-    if env.is_null() {
+    if env.is_null() || index < 0 || index as usize >= closure_env_count(env) {
         0.0
     } else {
-        unsafe { (env.add((index as usize) * 8) as *mut f64).read() }
+        unsafe { (env.add(16 + (index as usize) * 16) as *mut f64).read() }
     }
 }
 
 #[no_mangle]
 pub extern "C" fn kl_closure_env_get_ptr(env: *mut u8, index: i64) -> *mut u8 {
-    if env.is_null() {
+    if env.is_null() || index < 0 || index as usize >= closure_env_count(env) {
         std::ptr::null_mut()
     } else {
-        unsafe { (env.add((index as usize) * 8) as *mut *mut u8).read() }
+        unsafe { (env.add(16 + (index as usize) * 16) as *mut *mut u8).read() }
     }
 }
 
 #[no_mangle]
 pub extern "C" fn kl_closure_new(func_ptr: *mut u8, env_ptr: *mut u8) -> *mut u8 {
     unsafe {
-        let layout = Layout::from_size_align(16, 8).unwrap();
+        let layout = Layout::from_size_align(24, 8).unwrap();
         let p = alloc(layout);
         if p.is_null() {
             std::alloc::handle_alloc_error(layout);
         }
-        (p as *mut *mut u8).write(func_ptr);
-        (p.add(8) as *mut *mut u8).write(env_ptr);
+        (p as *mut i64).write(1);
+        (p.add(8) as *mut *mut u8).write(func_ptr);
+        (p.add(16) as *mut *mut u8).write(env_ptr);
         p
     }
 }
@@ -308,7 +365,7 @@ pub extern "C" fn kl_closure_get_func(obj: *mut u8) -> *mut u8 {
     if obj.is_null() {
         std::ptr::null_mut()
     } else {
-        unsafe { (obj as *mut *mut u8).read() }
+        unsafe { (obj.add(8) as *mut *mut u8).read() }
     }
 }
 
@@ -317,7 +374,24 @@ pub extern "C" fn kl_closure_get_env(obj: *mut u8) -> *mut u8 {
     if obj.is_null() {
         std::ptr::null_mut()
     } else {
-        unsafe { (obj.add(8) as *mut *mut u8).read() }
+        unsafe { (obj.add(16) as *mut *mut u8).read() }
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn kl_closure_decref(obj: *mut u8) {
+    if obj.is_null() {
+        return;
+    }
+    unsafe {
+        let rc = (obj as *mut i64).read() - 1;
+        (obj as *mut i64).write(rc);
+        if rc != 0 {
+            return;
+        }
+        let env = kl_closure_get_env(obj);
+        kl_closure_env_free(env);
+        dealloc(obj, Layout::from_size_align(24, 8).unwrap());
     }
 }
 
@@ -2954,6 +3028,81 @@ pub extern "C" fn kl_time_sleep_ms(ms: i64) {
 // For now, the extern function declarations in Kolom source will work for
 // type-checking, but calling them at runtime will fail in the interpreter
 // (which correctly reports that they're not implemented).
+
+#[cfg(test)]
+mod closure_env_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Mutex;
+
+    static DROPPED: AtomicUsize = AtomicUsize::new(0);
+    static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+    extern "C" fn count_drop(_value: *mut u8) {
+        DROPPED.fetch_add(1, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn closure_environment_stores_mixed_values_and_drops_owned_slots() {
+        let _guard = TEST_LOCK.lock().unwrap();
+        DROPPED.store(0, Ordering::SeqCst);
+        let env = kl_closure_env_new(3);
+        kl_closure_env_set_i64(env, 0, 42);
+        kl_closure_env_set_f64(env, 1, 3.5);
+        kl_closure_env_set_ptr(
+            env,
+            2,
+            1usize as *mut u8,
+            count_drop as *const () as usize as i64,
+        );
+
+        assert_eq!(kl_closure_env_get_i64(env, 0), 42);
+        assert_eq!(kl_closure_env_get_f64(env, 1), 3.5);
+        assert_eq!(kl_closure_env_get_ptr(env, 2), 1usize as *mut u8);
+        assert_eq!(kl_closure_env_get_i64(env, -1), 0);
+        assert!(kl_closure_env_get_ptr(env, 3).is_null());
+
+        kl_closure_env_free(env);
+        assert_eq!(DROPPED.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn closure_environment_setter_releases_replaced_pointer_slot() {
+        let _guard = TEST_LOCK.lock().unwrap();
+        DROPPED.store(0, Ordering::SeqCst);
+        let env = kl_closure_env_new(1);
+        kl_closure_env_set_ptr(
+            env,
+            0,
+            1usize as *mut u8,
+            count_drop as *const () as usize as i64,
+        );
+        kl_closure_env_set_i64(env, 0, 9);
+        assert_eq!(DROPPED.load(Ordering::SeqCst), 1);
+        kl_closure_env_free(env);
+        assert_eq!(DROPPED.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn closure_decref_releases_environment_after_last_reference() {
+        let _guard = TEST_LOCK.lock().unwrap();
+        DROPPED.store(0, Ordering::SeqCst);
+        let env = kl_closure_env_new(1);
+        kl_closure_env_set_ptr(
+            env,
+            0,
+            1usize as *mut u8,
+            count_drop as *const () as usize as i64,
+        );
+        let closure = kl_closure_new(1usize as *mut u8, env);
+        kl_rc_incref(closure);
+
+        kl_closure_decref(closure);
+        assert_eq!(DROPPED.load(Ordering::SeqCst), 0);
+        kl_closure_decref(closure);
+        assert_eq!(DROPPED.load(Ordering::SeqCst), 1);
+    }
+}
 //
 // The native build path already works via `kolom build` command - the M6
 // completion condition is satisfied by that existing infrastructure.

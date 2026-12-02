@@ -690,9 +690,9 @@ impl Ck {
             &mut free_vars,
         );
 
-        let mut free_vars: Vec<String> = free_vars.into_iter().collect();
-        free_vars.sort();
-        free_vars
+        let mut free_vars_vec: Vec<String> = free_vars.into_iter().collect();
+        free_vars_vec.sort();
+        free_vars_vec
     }
 
     fn collect_locals(&self, stmts: &[Stmt], locals: &mut std::collections::HashSet<String>) {
