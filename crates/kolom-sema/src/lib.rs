@@ -4,6 +4,55 @@ use kolom_lexer::bn_num;
 
 use kolom_syntax::ast::*;
 
+/// Simple Levenshtein distance for name suggestions
+fn levenshtein_distance(a: &str, b: &str) -> usize {
+    let a_chars: Vec<char> = a.chars().collect();
+    let b_chars: Vec<char> = b.chars().collect();
+    let m = a_chars.len();
+    let n = b_chars.len();
+    
+    if m == 0 { return n; }
+    if n == 0 { return m; }
+    
+    let mut dp = vec![vec![0; n + 1]; m + 1];
+    
+    for i in 0..=m {
+        dp[i][0] = i;
+    }
+    for j in 0..=n {
+        dp[0][j] = j;
+    }
+    
+    for i in 1..=m {
+        for j in 1..=n {
+            let cost = if a_chars[i - 1] == b_chars[j - 1] { 0 } else { 1 };
+            dp[i][j] = std::cmp::min(
+                std::cmp::min(dp[i - 1][j] + 1, dp[i][j - 1] + 1),
+                dp[i - 1][j - 1] + cost
+            );
+        }
+    }
+    
+    dp[m][n]
+}
+
+/// Find the best suggestion from a list of candidates
+fn find_best_suggestion(name: &str, candidates: &[String]) -> Option<String> {
+    let threshold = std::cmp::max(3, name.len() / 3);
+    let mut best = None;
+    let mut best_dist = threshold;
+    
+    for candidate in candidates {
+        let dist = levenshtein_distance(name, candidate);
+        if dist < best_dist {
+            best_dist = dist;
+            best = Some(candidate.clone());
+        }
+    }
+    
+    best
+}
+
 pub type Diagnostic = kolom_lexer::Diagnostic;
 
 #[derive(Debug, Clone)]
@@ -1355,7 +1404,7 @@ impl Ck {
                 self.err(
                     c.name.pos,
                     format!(
-                        "'{}' ঘোষণায় '{}' চাওয়া হয়েছে, কিন্তু মানটি '{}'",
+                        "টাইপ মিসম্যাচ: '{}' ঘোষণায় '{}' চাওয়া হয়েছে, কিন্তু মানটি '{}'",
                         c.name.name, ann, t
                     ),
                 );
@@ -1410,7 +1459,16 @@ impl Ck {
                         bn_num(params.len() as u32)
                     ),
                 ),
-                None => self.err(args[1].pos, format!("অজানা হ্যান্ডলার ফাংশন '{}'", h.name)),
+                None => {
+                    let candidates: Vec<String> = self.funcs.keys().cloned().collect();
+                    let suggestion = find_best_suggestion(&h.name, &candidates);
+                    let msg = if let Some(sugg) = suggestion {
+                        format!("অজানা হ্যান্ডলার ফাংশন '{}'. আপনি কি '{}' বোঝাতে চেয়েছেন?", h.name, sugg)
+                    } else {
+                        format!("অজানা হ্যান্ডলার ফাংশন '{}'", h.name)
+                    };
+                    self.err(args[1].pos, msg);
+                }
             }
         } else {
             self.err(
@@ -1602,7 +1660,7 @@ impl Ck {
                             self.err(
                                 v.name.pos,
                                 format!(
-                                    "'{}' ঘোষণায় '{}' চাওয়া হয়েছে, কিন্তু মানটি '{}'",
+                                    "টাইপ মিসম্যাচ: '{}' ঘোষণায় '{}' চাওয়া হয়েছে, কিন্তু মানটি '{}'",
                                     v.name.name, ann, t
                                 ),
                             );
@@ -1635,7 +1693,7 @@ impl Ck {
                     self.err(
                         c.name.pos,
                         format!(
-                            "'{}' ঘোষণায় '{}' চাওয়া হয়েছে, কিন্তু মানটি '{}'",
+                            "টাইপ মিসম্যাচ: '{}' ঘোষণায় '{}' চাওয়া হয়েছে, কিন্তু মানটি '{}'",
                             c.name.name, ann, t
                         ),
                     );
@@ -1885,10 +1943,16 @@ impl Ck {
                                                 bn_num(params.len() as u32)
                                             ),
                                         ),
-                                        None => self.err(
-                                            w.args[1].pos,
-                                            format!("অজানা হ্যান্ডলার ফাংশন '{}'", h.name),
-                                        ),
+                                        None => {
+                                            let candidates: Vec<String> = self.funcs.keys().cloned().collect();
+                                            let suggestion = find_best_suggestion(&h.name, &candidates);
+                                            let msg = if let Some(sugg) = suggestion {
+                                                format!("অজানা হ্যান্ডলার ফাংশন '{}'. আপনি কি '{}' বোঝাতে চেয়েছেন?", h.name, sugg)
+                                            } else {
+                                                format!("অজানা হ্যান্ডলার ফাংশন '{}'", h.name)
+                                            };
+                                            self.err(w.args[1].pos, msg);
+                                        }
                                     }
                                 } else {
                                     self.err(
@@ -3343,7 +3407,14 @@ impl Ck {
         let sig = match self.funcs.get(name) {
             Some(s) => s.clone(),
             None => {
-                self.err(pos, format!("অজানা ফাংশন '{}'", name));
+                let candidates: Vec<String> = self.funcs.keys().cloned().collect();
+                let suggestion = find_best_suggestion(name, &candidates);
+                let msg = if let Some(sugg) = suggestion {
+                    format!("অজানা ফাংশন '{}'. আপনি কি '{}' বোঝাতে চেয়েছেন?", name, sugg)
+                } else {
+                    format!("অজানা ফাংশন '{}'", name)
+                };
+                self.err(pos, msg);
                 return Ty::Err;
             }
         };
