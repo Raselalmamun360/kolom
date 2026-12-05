@@ -1,27 +1,27 @@
-// M6 Test: Kolom frontend calling Rust codegen via extern
-ইম্পোর্ট লেখা
+ইম্পোর্ট লেক্সার
+ইম্পোর্ট পার্সার
+ইম্পোর্ট এস্ট
+ইম্পোর্ট টোকেন
+ইম্পোর্ট টাইপ
+ইম্পোর্ট সিমা
 
 এক্সটার্ন "C" {
-    ফাংশন kl_codegen_compile(লেখা source) -> লেখা
-    ফাংশন kl_free_c_string(লেখা s) -> ফাঁকা
-    ফাংশন kl_print_text(লেখা s) -> ফাঁকা
+    ফাংশন kl_codegen_compile_ast(প্রোগ্রাম frontend_program) -> লেখা
+    ফাংশন kl_print_text(লেখা text) -> ফাঁকা
 }
 
 অ্যাপ {
-    // Simple Kolom program to compile
-    ধরি source = "অ্যাপ { লেখো(\"Hello from compiled binary!\") }"
+    ধরি source = "অ্যাপ {\n    লেখো(\"Hello from compiled binary!\")\n}"
+    ধরি lexed = লেক্স(source)
+    ধরি parser = পার্সার_বানাও(lexed.টোকেনগুলো)
+    ধরি program = পার্স_প্রোগ্রাম(parser)
+    ধরি checker = চেকার_বানাও()
+    প্রোগ্রাম_চেক(checker, program)
 
-    // Call the codegen bridge
-    ধরি exe_path = kl_codegen_compile(source)
-
-    // Check if compilation succeeded
-    যদি (exe_path != ফাঁকা) {
-        kl_print_text("Compilation successful!")
-        kl_print_text(exe_path)
+    যদি (দৈর্ঘ্য(lexed.ত্রুটিগুলো) == ০ এবং দৈর্ঘ্য(parser.ত্রুটিগুলো) == ০ এবং দৈর্ঘ্য(checker.ত্রুটিগুলো) == ০) {
+        kl_print_text("M6_FRONTEND_OK")
+        kl_print_text(kl_codegen_compile_ast(program))
     } নাহলে {
-        kl_print_text("Compilation failed")
+        kl_print_text("M6_FRONTEND_ERROR")
     }
-
-    // Clean up
-    kl_free_c_string(exe_path)
 }

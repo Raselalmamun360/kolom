@@ -2,36 +2,30 @@
 
 ## Current Implementation Status
 
-### M6: Backend Bridge Native Binary ✅ MOSTLY COMPLETE
+### M6: Kolom Frontend + Rust Backend Bridge — Acceptance Met (Narrow Slice)
 
-**What M6 Requires**:
-1. ✅ Extern function support in interpreter - DONE (path খ implemented)
-2. ✅ Backend bridge functions in Rust - EXISTS (kolom-codegen-cranelift)
-3. ✅ Linker to produce executables - EXISTS (kolom-codegen-cranelift/link.rs)
-4. ✅ CLI command to build - EXISTS (`kolom build` command)
+The documented M6 acceptance condition is met: `selfhost/compiler/test_m6_codegen.ক`
+runs self-hosted lexing, parsing, and sema, passes the parsed `প্রোগ্রাম` value
+through `kl_codegen_compile_ast`, and the integration test executes the
+generated native binary and checks its output. The bridge consumes this
+self-hosted AST value; it does not pass source text through the Rust lexer or
+parser.
 
-**Implemented Components**:
+The bridge is intentionally limited to an unnamed app containing exactly one
+`লেখো` call with one string literal and no other top-level declarations. The
+CLI reconstructs a Rust AST for that shape, and the Rust codegen pipeline still
+runs Rust sema on it; self-hosted sema gates the call but its typed result is
+not transferred to codegen.
 
-1. **Codegen Bridge** (`kolom-codegen-cranelift/src/emit.rs`):
-   - `emit_for(prog, target)` - Generates machine code from AST
-   - Declares extern function imports (kl_print_num, kl_print_text, etc.)
-   - Supports Windows, Linux, Android targets
-   - Links with kolom-runtime
+Remaining work outside M6's documented acceptance slice:
+- Broader self-hosted sema coverage (imports, extern declarations, and
+  module-aware checking) is still unverified.
+- General AST bridge coverage and full compiler-feature compatibility are not
+  proven.
+- Bootstrap stages and fixed-point verification remain incomplete.
 
-2. **Linker** (`kolom-codegen-codegen-cranelift/src/link.rs`):
-   - `link_executable_for(target, obj_path, exe_path)` - Links object files
-   - Uses system linker (rust-lld or Android NDK)
-   - Binds kolom-runtime library
-   - Produces native executables
-
-3. **CLI Build Command** (`kolom-cli/src/main.rs`):
-   - `cmd_build()` - Complete build pipeline
-   - Flow: lex → parse → resolve modules → sema → codegen → link
-   - Output: native executable in temp directory
-
-**What's Missing for Full M6**:
-- ❌ Self-hosted Kolom frontend calling Rust backend via extern
-- ❌ Test program that demonstrates Kolom frontend + Rust bridge
+See `selfhost/M6_ANALYSIS.md` and `docs/self-hosting-plan.md` §১০ for current
+evidence and the next steps.
 
 ### M7: Native Enum Codegen ✅ PARTIALLY COMPLETE
 
@@ -71,11 +65,13 @@
 
 ## Summary
 
-### M6 Status: 🟡 80% Complete
-- ✅ Codegen and linker infrastructure exists
-- ✅ Extern support in interpreter
-- ❌ Missing: Self-hosted Kolom program that calls backend bridge
-- **Next Step**: Create test program that uses Kolom frontend + Rust codegen
+### M6 Status: ✅ Acceptance met for the documented smoke-program scope
+- ✅ The driver passes the self-hosted parsed `প্রোগ্রাম` value to `kl_codegen_compile_ast`.
+- ✅ The integration test executes the generated native program and checks its output.
+- ⚠️ The bridge accepts only one app containing one `লেখো` call with a string literal; Rust sema still runs on the reconstructed Rust AST.
+- ✅ Focused M5 integration coverage now exercises stdlib math, recursive sibling modules, and extern calls.
+- ⚠️ Full M5 diagnostic parity, complete stdlib signatures, and bootstrap remain unverified.
+- **Next Step**: Complete M5's documented error-fixture parity, then continue Stage 1/2 bootstrap separately; do not overstate M6 as full self-hosting.
 
 ### M7 Status: 🟡 70% Complete
 - ✅ Enum layout and match lowering exist
@@ -86,15 +82,12 @@
 
 ## Key Finding
 
-**The Rust implementation is much further along than expected!**
-- M6 infrastructure is nearly complete
-- M7 core features (enums, match, chars) are implemented
-- Main gaps are in self-hosted Kolom using these features, not in the Rust codegen itself
+The M6 integration test now proves that one self-hosted AST value drives the
+Rust backend to a running native output. Its narrow AST support does not prove
+general frontend parity, full compiler compatibility, or bootstrap.
 
 ## Recommendation
 
-**Focus on M6 completion first**:
-1. Create a Kolom program that declares extern bridge functions
-2. Have that program call the Rust codegen via extern
-3. This would unblock the self-hosting pipeline
-4. M7 gaps (first-class functions, generics) can be addressed later since they're not blocking the initial bootstrap
+Treat the documented narrow M6 acceptance as met. Expand frontend coverage and
+complete bootstrap as separate follow-up work; do not treat this smoke test as
+M7 or bootstrap acceptance.

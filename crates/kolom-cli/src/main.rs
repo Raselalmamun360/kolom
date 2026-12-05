@@ -174,7 +174,24 @@ fn cmd_run(path: Option<&String>, extra_args: &[String]) -> ExitCode {
 
         let stdout = std::io::stdout();
         let mut lock = stdout.lock();
-        match kolom_interp::run_with_argv(&prog, &mut lock, extra_args) {
+        let mut host_extern = |name: &str, args: &[kolom_interp::Value]| {
+            match (name, args) {
+                ("kl_codegen_compile", [kolom_interp::Value::Txt(source)]) => {
+                    compile_m6_source(source).map(|path| Some(kolom_interp::Value::Txt(path)))
+                }
+                ("kl_codegen_compile_ast", [ast]) => {
+                    compile_m6_ast(ast).map(|path| Some(kolom_interp::Value::Txt(path)))
+                }
+                ("kl_codegen_compile", _) => {
+                    Err("kl_codegen_compile expects one string".to_string())
+                }
+                ("kl_codegen_compile_ast", _) => Err(
+                    "kl_codegen_compile_ast expects one parsed Program value".to_string(),
+                ),
+                _ => Ok(None),
+            }
+        };
+        match kolom_interp::run_with_host_extern(&prog, &mut lock, extra_args, &mut host_extern) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
                 let _ = writeln!(
@@ -217,35 +234,55 @@ fn check_program(
         Err(c) => return Err(c),
     };
     let name = display_file_name(&file);
-
-    let (tokens, lex_errs) = lex(&src);
-    if !lex_errs.is_empty() {
-        print_diags("ত্রুটি", &name, &lex_errs);
-        return Err(ExitCode::FAILURE);
-    }
-
-    let (mut prog, parse_errs) = kolom_syntax::parse(tokens);
-    if !parse_errs.is_empty() {
-        print_diags("ত্রুটি", &name, &parse_errs);
-        return Err(ExitCode::FAILURE);
-    }
-
     let main_dir = std::path::Path::new(&file)
         .parent()
         .map(|p| p.to_path_buf())
         .unwrap_or_else(|| std::path::PathBuf::from("."));
+
+    let prog = match check_source(&src, &main_dir) {
+        Ok(prog) => prog,
+        Err(SourceCheckError::Diagnostics(diags)) => {
+            print_diags("ত্রুটি", &name, &diags);
+            return Err(ExitCode::FAILURE);
+        }
+        Err(SourceCheckError::Message(message)) => {
+            eprintln!("ত্রুটি: {}", message);
+            return Err(ExitCode::FAILURE);
+        }
+    };
+
+    Ok((prog, file, name))
+}
+
+enum SourceCheckError {
+    Diagnostics(Vec<kolom_lexer::Diagnostic>),
+    Message(String),
+}
+
+fn check_source(
+    src: &str,
+    main_dir: &std::path::Path,
+) -> Result<kolom_syntax::ast::Program, SourceCheckError> {
+    let (tokens, lex_errs) = lex(src);
+    if !lex_errs.is_empty() {
+        return Err(SourceCheckError::Diagnostics(lex_errs));
+    }
+
+    let (mut prog, parse_errs) = kolom_syntax::parse(tokens);
+    if !parse_errs.is_empty() {
+        return Err(SourceCheckError::Diagnostics(parse_errs));
+    }
+
     if let Err(e) = resolve_user_modules(&mut prog, &main_dir) {
-        eprintln!("ত্রুটি: {}", e);
-        return Err(ExitCode::FAILURE);
+        return Err(SourceCheckError::Message(e));
     }
 
     let sema_errs = kolom_sema::analyze(&prog);
     if !sema_errs.is_empty() {
-        print_diags("ত্রুটি", &name, &sema_errs);
-        return Err(ExitCode::FAILURE);
+        return Err(SourceCheckError::Diagnostics(sema_errs));
     }
 
-    Ok((prog, file, name))
+    Ok(prog)
 }
 
 fn cmd_build(path: Option<&String>, target: Option<&String>) -> ExitCode {
@@ -266,39 +303,8 @@ fn cmd_build(path: Option<&String>, target: Option<&String>) -> ExitCode {
         None => "app".into(),
     };
 
-    let build_dir = std::env::temp_dir().join(format!("kolom-build-{}", std::process::id()));
-    if std::fs::create_dir_all(&build_dir).is_err() {
-        eprintln!("ত্রুটি: বিল্ড ফোল্ডার তৈরি করা যায়নি");
-        return ExitCode::FAILURE;
-    }
-
-    // Cranelift emits machine code directly and a bundled linker produces
-    // the executable — no C compiler involved at any point.
-    let tgt = match kolom_codegen_cranelift::Target::from_name(target) {
-        Some(t) => t,
-        None => {
-            eprintln!(
-                "ত্রুটি: '{}' টার্গেট সমর্থিত নয় (windows, linux, android)",
-                target
-            );
-            return ExitCode::FAILURE;
-        }
-    };
-    let obj_bytes = match kolom_codegen_cranelift::emit_for(&prog, tgt) {
-        Ok(b) => b,
-        Err(e) => {
-            eprintln!("ত্রুটি: {}", e);
-            return ExitCode::FAILURE;
-        }
-    };
-    let obj_path = build_dir.join("out.obj");
-    if std::fs::write(&obj_path, &obj_bytes).is_err() {
-        eprintln!("ত্রুটি: অবজেক্ট ফাইল লেখা যায়নি");
-        return ExitCode::FAILURE;
-    }
-    let exe_path = build_dir.join(format!("{}{}", exe_name, tgt.exe_suffix()));
-    match kolom_codegen_cranelift::link_executable_for(tgt, &obj_path, &exe_path) {
-        Ok(()) => {
+    match build_program(&prog, &exe_name, target) {
+        Ok(exe_path) => {
             println!("{}", exe_path.display());
             ExitCode::SUCCESS
         }
@@ -306,6 +312,274 @@ fn cmd_build(path: Option<&String>, target: Option<&String>) -> ExitCode {
             eprintln!("ত্রুটি: {}", e);
             ExitCode::FAILURE
         }
+    }
+}
+
+fn build_program(
+    prog: &kolom_syntax::ast::Program,
+    exe_name: &str,
+    target: &str,
+) -> Result<std::path::PathBuf, String> {
+    let tgt = kolom_codegen_cranelift::Target::from_name(target)
+        .ok_or_else(|| format!("'{}' টার্গেট সমর্থিত নয় (windows, linux, android)", target))?;
+    let build_dir = std::env::temp_dir().join(format!("kolom-build-{}", std::process::id()));
+    std::fs::create_dir_all(&build_dir).map_err(|e| format!("বিল্ড ফোল্ডার তৈরি করা যায়নি: {}", e))?;
+    build_program_for_target(prog, exe_name, tgt, &build_dir)
+}
+
+fn build_program_for_target(
+    prog: &kolom_syntax::ast::Program,
+    exe_name: &str,
+    target: kolom_codegen_cranelift::Target,
+    build_dir: &std::path::Path,
+) -> Result<std::path::PathBuf, String> {
+    let obj_bytes = kolom_codegen_cranelift::emit_for(prog, target)?;
+    let obj_path = build_dir.join("out.obj");
+    std::fs::write(&obj_path, &obj_bytes).map_err(|e| format!("অবজেক্ট ফাইল লেখা যায়নি: {}", e))?;
+    let exe_path = build_dir.join(format!("{}{}", exe_name, target.exe_suffix()));
+    kolom_codegen_cranelift::link_executable_for(target, &obj_path, &exe_path)
+        .map_err(|e| e.to_string())?;
+    std::fs::remove_file(&obj_path)
+        .map_err(|e| format!("অবজেক্ট ফাইল পরিষ্কার করা যায়নি: {}", e))?;
+    Ok(exe_path)
+}
+
+fn compile_m6_source(source: &str) -> Result<String, String> {
+    let main_dir = std::env::current_dir().map_err(|e| format!("বর্তমান ফোল্ডার পড়া যায়নি: {}", e))?;
+    let prog = check_source(source, &main_dir).map_err(|error| match error {
+        SourceCheckError::Diagnostics(diags) => diags
+            .iter()
+            .map(|d| format!("{}:{}: {}", d.line, d.col, d.message))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        SourceCheckError::Message(message) => message,
+    })?;
+    compile_m6_program(&prog)
+}
+
+fn compile_m6_ast(ast: &kolom_interp::Value) -> Result<String, String> {
+    let prog = decode_m6_ast(ast)?;
+    compile_m6_program(&prog)
+}
+
+fn decode_m6_ast(ast: &kolom_interp::Value) -> Result<kolom_syntax::ast::Program, String> {
+    use kolom_syntax::ast::{
+        AppDecl, Block, Expr, ExprKind, Ident, Lit, Pos, Program, Stmt, Suffix,
+    };
+    let app_option = m6_ast_field(ast, "অ্যাপ_ঘোষণা")?;
+    for field in [
+        "ইম্পোর্টগুলো",
+        "স্ট্রাক্টগুলো",
+        "এনামগুলো",
+        "ফাংশনগুলো",
+        "এক্সটার্নগুলো",
+        "ধ্রুবকগুলো",
+    ] {
+        if !m6_ast_array(&m6_ast_field(ast, field)?)?.is_empty() {
+            return Err(format!("M6 AST bridge does not support top-level '{}'", field));
+        }
+    }
+    let app_values = m6_ast_variant(&app_option, "কিছু_বি", 1)?;
+    let app = &app_values[0];
+    m6_ast_variant(&m6_ast_field(app, "নাম")?, "খালি_বি", 0)?;
+    let body = m6_ast_field(app, "বডি")?;
+    let statements = m6_ast_array(&m6_ast_field(&body, "স্টেটগুলো")?)?;
+    if statements.len() != 1 {
+        return Err("M6 AST bridge supports one app expression statement".to_string());
+    }
+
+    let statement_values = m6_ast_variant(&statements[0], "এক্সপ্র_স্ট", 1)?;
+    let expr = &statement_values[0];
+    let expr_kind = m6_ast_field(expr, "ধরন")?;
+    let postfix_values = m6_ast_variant(&expr_kind, "পোস্টফিক্স_এক", 2)?;
+    let callee = &postfix_values[0];
+    let callee_kind = m6_ast_field(callee, "ধরন")?;
+    let ident_values = m6_ast_variant(&callee_kind, "আইডি_এক", 1)?;
+    let ident_name = m6_ast_text(&m6_ast_field(&ident_values[0], "নাম")?)?;
+    if ident_name != "লেখো" {
+        return Err(format!(
+            "M6 AST bridge supports লেখো calls, not '{}'",
+            ident_name
+        ));
+    }
+
+    let suffixes = m6_ast_array(&postfix_values[1])?;
+    if suffixes.len() != 1 {
+        return Err("M6 AST bridge supports one call suffix".to_string());
+    }
+    let call_values = m6_ast_variant(&suffixes[0], "কল_সাফ", 2)?;
+    let args = m6_ast_array(&call_values[0])?;
+    if args.len() != 1 {
+        return Err("M6 AST bridge supports one লেখো argument".to_string());
+    }
+    let arg_kind = m6_ast_field(&args[0], "ধরন")?;
+    let literal_values = m6_ast_variant(&arg_kind, "লিট_এক", 1)?;
+    let string_values = m6_ast_variant(&literal_values[0], "স্ট্র_লি", 1)?;
+    let text = m6_ast_text(&string_values[0])?;
+
+    let pos = Pos { line: 1, col: 1 };
+    let callee = Expr {
+        kind: ExprKind::Ident(Ident {
+            name: "লেখো".to_string(),
+            pos,
+        }),
+        pos,
+    };
+    let text_arg = Expr {
+        kind: ExprKind::Lit(Lit::Str(text.to_string())),
+        pos,
+    };
+    let call = Expr {
+        kind: ExprKind::Postfix(
+            Box::new(callee),
+            vec![Suffix::Call(vec![], vec![text_arg], pos)],
+        ),
+        pos,
+    };
+    Ok(Program {
+        imports: vec![],
+        structs: vec![],
+        enums: vec![],
+        funcs: vec![],
+        externs: vec![],
+        consts: vec![],
+        app: Some(AppDecl {
+            name: None,
+            body: Block {
+                stmts: vec![Stmt::Expr(call)],
+            },
+        }),
+    })
+}
+
+fn m6_ast_owned(value: &kolom_interp::Value) -> Result<kolom_interp::Value, String> {
+    let mut owned = value.clone();
+    for _ in 0..64 {
+        match owned {
+            kolom_interp::Value::Shared(shared) => owned = shared.borrow().clone(),
+            other => return Ok(other),
+        }
+    }
+    Err("M6 AST contains too many shared wrappers".to_string())
+}
+
+fn m6_ast_field(value: &kolom_interp::Value, field: &str) -> Result<kolom_interp::Value, String> {
+    match m6_ast_owned(value)? {
+        kolom_interp::Value::Map(fields) => fields
+            .borrow()
+            .get(field)
+            .cloned()
+            .ok_or_else(|| format!("M6 AST value is missing field '{}'", field)),
+        other => Err(format!(
+            "M6 AST expected a record for field '{}', got {}",
+            field,
+            m6_ast_value_kind(&other)
+        )),
+    }
+}
+
+fn m6_ast_variant(
+    value: &kolom_interp::Value,
+    expected: &str,
+    expected_arity: usize,
+) -> Result<Vec<kolom_interp::Value>, String> {
+    match m6_ast_owned(value)? {
+        kolom_interp::Value::Enum(enumeration) => {
+            let (variant, payload) = enumeration.borrow().clone();
+            if variant != expected {
+                return Err(format!(
+                    "M6 AST expected variant '{}', got '{}'",
+                    expected, variant
+                ));
+            }
+            if payload.len() != expected_arity {
+                return Err(format!(
+                    "M6 AST variant '{}' expected {} payload values, got {}",
+                    expected,
+                    expected_arity,
+                    payload.len()
+                ));
+            }
+            Ok(payload)
+        }
+        other => Err(format!(
+            "M6 AST expected enum variant '{}', got {}",
+            expected,
+            m6_ast_value_kind(&other)
+        )),
+    }
+}
+
+fn m6_ast_array(value: &kolom_interp::Value) -> Result<Vec<kolom_interp::Value>, String> {
+    match m6_ast_owned(value)? {
+        kolom_interp::Value::Arr(items) => Ok(items.borrow().clone()),
+        other => Err(format!(
+            "M6 AST expected an array, got {}",
+            m6_ast_value_kind(&other)
+        )),
+    }
+}
+
+fn m6_ast_text(value: &kolom_interp::Value) -> Result<String, String> {
+    match m6_ast_owned(value)? {
+        kolom_interp::Value::Txt(text) => Ok(text),
+        other => Err(format!(
+            "M6 AST expected text, got {}",
+            m6_ast_value_kind(&other)
+        )),
+    }
+}
+
+fn m6_ast_value_kind(value: &kolom_interp::Value) -> &'static str {
+    match value {
+        kolom_interp::Value::Num(_) => "number",
+        kolom_interp::Value::Dec(_) => "decimal",
+        kolom_interp::Value::Txt(_) => "text",
+        kolom_interp::Value::Bool(_) => "boolean",
+        kolom_interp::Value::Ch(_) => "character",
+        kolom_interp::Value::Null => "null",
+        kolom_interp::Value::Arr(_) => "array",
+        kolom_interp::Value::Shared(_) => "shared value",
+        kolom_interp::Value::Map(_) => "record",
+        kolom_interp::Value::Tuple(_) => "tuple",
+        kolom_interp::Value::Enum(_) => "enum",
+        kolom_interp::Value::Func(_) => "function",
+        kolom_interp::Value::BuiltinMethod(_, _) => "built-in method",
+    }
+}
+
+fn compile_m6_program(prog: &kolom_syntax::ast::Program) -> Result<String, String> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT_BUILD_ID: AtomicU64 = AtomicU64::new(0);
+
+    let exe_name = prog
+        .app
+        .as_ref()
+        .and_then(|app| app.name.as_ref())
+        .map(|name| name.name.as_str())
+        .unwrap_or("m6_output");
+
+    let build_dir = std::env::temp_dir().join(format!(
+        "kolom-m6-{}-{}",
+        std::process::id(),
+        NEXT_BUILD_ID.fetch_add(1, Ordering::Relaxed)
+    ));
+    std::fs::create_dir_all(&build_dir)
+        .map_err(|e| format!("M6 বিল্ড ফোল্ডার তৈরি করা যায়নি: {}", e))?;
+    match build_program_for_target(
+        &prog,
+        exe_name,
+        kolom_codegen_cranelift::Target::host(),
+        &build_dir,
+    ) {
+        Ok(exe_path) => Ok(exe_path.to_string_lossy().into_owned()),
+        Err(build_error) => match std::fs::remove_dir_all(&build_dir) {
+            Ok(()) => Err(build_error),
+            Err(cleanup_error) => Err(format!(
+                "{}; M6 build cleanup failed: {}",
+                build_error, cleanup_error
+            )),
+        },
     }
 }
 
@@ -661,4 +935,18 @@ fn cmd_sema(path: Option<&String>, stable: bool) -> ExitCode {
         return ExitCode::FAILURE;
     }
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod m6_ast_bridge_tests {
+    use super::*;
+
+    #[test]
+    fn invalid_program_value_returns_a_clear_error() {
+        let error = decode_m6_ast(&kolom_interp::Value::Null).unwrap_err();
+        assert_eq!(
+            error,
+            "M6 AST expected a record for field 'অ্যাপ_ঘোষণা', got null"
+        );
+    }
 }

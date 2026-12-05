@@ -74,7 +74,7 @@ kolom বিল্ড আমার_প্রকল্প/main.ক linux    # Lin
 
 ## অবস্থা
 
-**সংস্করণ ১.০.০** — ভাষা ও কম্পাইলার কাজ করে; স্পেসিফিকেশন ডকুমেন্টগুলো (`language.md`/`grammer.md`/`compiler.md`/`engine.md`) এখনো আনুষ্ঠানিকভাবে Draft হিসেবে চিহ্নিত (`roadmap.md` §১৩)।
+**বর্তমান CLI সংস্করণ ১.০.০** — v2.0 (সেলফ-হোস্টেড টুলচেইন) এখনো কাজ চলছে; v2.0 সম্পন্ন বা রিলিজ হয়নি।
 
 | | অবস্থা |
 |---|---|
@@ -88,6 +88,17 @@ kolom বিল্ড আমার_প্রকল্প/main.ক linux    # Lin
 | LSP (ত্রুটি) | ✅ `kolom-lsp` — VS Code এক্সটেনশনে wire করা, লাইভ ত্রুটি দেখায় |
 | বিল্ট-ইন এডিটর (`কলম পাতা`) | ✅ লাইভ ত্রুটি + Ctrl+R চালাও, C কম্পাইলার লাগে না |
 | প্যাকেজ ম্যানেজার (KPM) | ✅ `kolom যোগ`/`ইনস্টল`/`মুছো` — git URL, কমিটে পিন করা; কোয়ালিফায়েড কল (`প্যাকেজ.ফাংশন()`), নাম-সংঘর্ষ কম্পাইল-টাইমে অসম্ভব |
+
+### v2.0 অগ্রগতি (কোড-ভিত্তিক, ২০২৬-১২-০৫)
+
+| মেট্রিক | বর্তমান ফল |
+|---|---:|
+| Workspace test | `cargo test --workspace --no-fail-fast` — ১৬৪ পাস, ০ ব্যর্থ (৪২টি test target) |
+| Interpreter golden fixture | ৭২/৭২ পাস |
+| Rust implementation (`crates/`) | ৪৪টি tracked `.rs` ফাইল, ২৯,৯১০ লাইন |
+| Kolom source (`.ক`, পুরো repository) | ১৫৮টি tracked ফাইল, ৭,২৪৪ লাইন (tests/examples-সহ) |
+
+এই সংখ্যাগুলো ২০২৬-১২-০৫-এর snapshot; এগুলো release-completion percentage নয়। Match statement checking/execution এবং `এবং`/`অথবা` short-circuiting এখন interpreter ও native backend-এ আছে। M6-এর narrow self-hosted AST → native backend acceptance যাচাই হয়েছে; সম্পূর্ণ compiler bootstrap/parity, broader self-hosted sema, generic interpreter extern, `প্রতি`-তে tuple pattern, tuple indexing এবং interpreter-এর complex lvalue এখনো বাকি। বিস্তারিত acceptance criteria [`docs/roadmap.md` §১৪](docs/roadmap.md) এবং [`docs/self-hosting-plan.md`](docs/self-hosting-plan.md)-এ।
 
 ## কীভাবে কাজ করে
 
@@ -169,11 +180,13 @@ language; it was designed for Bengali speakers from the start.
 - Native UI (windows, buttons, canvas) is part of the language.
 - Also runs interpreted for fast iteration.
 
-**Status** — v1.0.0. Interpreter, native compiler, standard library, and UI
-all work on Windows x64. Linux x64 is supported for console programs, and
-cross-compiles from Windows to a single static musl binary. macOS is planned.
-The specification documents (`language.md`/`grammer.md`/`compiler.md`/
-`engine.md`) are still formally marked Draft (`roadmap.md` §১৩).
+**Status** — The CLI still reports v1.0.0; v2.0 self-hosting is in progress,
+not released. As of 2026-12-05, `cargo test --workspace --no-fail-fast`
+passes 164 tests across 42 targets, including 72 interpreter golden fixtures.
+Interpreter, native compiler, standard library, and UI work on Windows x64.
+Linux x64 console builds and Android aarch64 cross-builds are tested; macOS
+and Linux/Android native UI remain planned. See `docs/roadmap.md` §14 for
+the current v2.0 status and known gaps.
 
 **Build from source**
 

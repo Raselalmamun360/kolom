@@ -2,7 +2,7 @@
 
 এই ডকুমেন্ট বলে — `v2-prerequisites.md`-এর checklist শেষ (বা "কারিগরিভাবে যথেষ্ট") হওয়ার পর সেলফ-হোস্টিং **কীভাবে** এগোবে: ধাপ, মাইলস্টোন, টেস্টিং কৌশল, আর কোন ফাঁদগুলো এড়াতে হবে। `v2-prerequisites.md` বলে "শুরুর আগে কী লাগবে" — এই ডকুমেন্ট বলে "শুরু হওয়ার পর কী ক্রমে হবে।"
 
-**অবস্থা (২০২৬-০৯-০৮):** প্রি-রিকুইজিট সব বন্ধ, ভাষা ফ্রোজেন (`v1.5-frozen`)। **কাজ শুরু করার জায়গা §১০ — M1।**
+**অবস্থা (কোড-ভিত্তিক snapshot ২০২৬-১২-০৫):** ভাষা ফ্রোজেন (`v1.5-frozen`); v2.0 bootstrap এখনো সম্পন্ন নয়। Workspace test count ও fixture status §১১-এ। M6-এর নির্ধারিত narrow acceptance—self-hosted frontend output থেকে native executable—end-to-end test-এ যাচাই হয়েছে; পূর্ণ compiler self-hosting বা bootstrap নয়।
 
 এটার একটা সংস্করণ একটা বাইরের compiler-bootstrapping রিভিউ থেকে এসেছে (২০২৬-০৯-০৩ পর্যালোচনা করা হয়েছে) — ভালো অংশগুলো এখানে রাখা হয়েছে, একটা জায়গায় স্পষ্ট দ্বিমত-সহ (নিচে §৩ দেখুন), আর যেগুলো **ইতিমধ্যেই বাস্তবায়িত** সেগুলো তার বর্তমান অবস্থাসহ চিহ্নিত করে।
 
@@ -88,9 +88,9 @@ UI, গ্রাফিক্স, নেটওয়ার্ক, প্যাক
 
 **(A) ইতিমধ্যেই বাস্তবায়িত — `এক্সটার্ন "C"`।** কলমে-লেখা ফ্রন্টএন্ড ভবিষ্যতে ঠিক এই মেকানিজম দিয়েই একটা Rust ব্যাকএন্ড-ব্রিজ (Cranelift + লিংকার + অবজেক্ট-ফাইল হ্যান্ডলিং মোড়ানো কয়েকটা `extern "C" fn`) কল করতে পারবে — নতুন কোনো ডিজাইন লাগবে না, শুধু সেই ব্রিজ ফাংশনগুলো লেখা লাগবে যখন সময় আসবে।
 
-> ⚠️ **M6-এর জন্য এই ব্রিজ এখনো ব্যবহার করা যায় না।** `এক্সটার্ন` শুধু নেটিভ কোডজেনে চলে — ইন্টারপ্রেটার কল-সাইটেই স্পষ্ট ত্রুটি দেয়। নেটিভ ব্যাকএন্ডে এখন নন-জেনেরিক `এনাম`/`মিলাও` আছে, এবং M7 Stage 5-এ self-hosted compiler driver সম্পূর্ণ নেটিভে যাচাই হয়েছে; কিন্তু generic types ও first-class function values এখনো native-only gaps। **তাই M6 এখনো ব্লকড**, যদিও আগের "enum/match একেবারেই native নয়" বাধাটি সরে গেছে। M6 খোলার পথগুলো §১০-এ আছে।
+> ✅ **M6-এর নির্ধারিত acceptance slice যাচাই হয়েছে।** `kolom-interp::run_with_host_extern` host-selected extern call করার hook দেয়; এটি generic native C-ABI execution নয়। `kl_codegen_compile_ast`-এ self-hosted `প্রোগ্রাম` value পাঠিয়ে CLI সীমিত AST shape-কে Rust AST-তে রূপান্তর করে, তারপর native backend চালায়। Native first-class-function support-এর জন্য standalone tests আছে; আগের নথির “first-class function native gap” দাবিটি আর বর্তমান নয়।
 >
-> `55_module_stress` fixture-টা `এক্সটার্ন` শুধু *ঘোষণা* করে, কখনো কল করে না — তাই এই সংঘর্ষ টেস্ট-স্যুটে ধরা পড়েনি।
+> `55_module_stress` fixture-টা `এক্সটার্ন` শুধু *ঘোষণা* করে, কখনো কল করে না — তাই generic interpreter extern behavior ওই fixture দিয়ে যাচাই হয় না। M6-এর bridge integration আলাদাভাবে যাচাই করা হয়েছে।
 
 ---
 
@@ -102,7 +102,7 @@ UI, গ্রাফিক্স, নেটওয়ার্ক, প্যাক
 ধাপ ২ — টোকেন মডেল                 ✅ M1-এর অংশ হিসেবে সম্পন্ন
 ধাপ ৩ — লেক্সার                    ✅ M1–M2 সম্পন্ন — `m2-lexer-parity`
 ধাপ ৪ — পার্সার                    🟡 M3 smoke implementation সম্পন্ন; parity বাকি
-ধাপ ৫ — AST                        ⏳ M4-এর stable dump ও differential harness বাকি
+ধাপ ৫ — AST                        ✅ M4 সম্পন্ন — ৭২/৭২ fixture exact parity
 ধাপ ৬ — সিমান্টিক অ্যানালাইসিস
 ধাপ ৭ — ব্যাকএন্ড বাউন্ডারি (এক্সটার্ন দিয়ে, কোনো নতুন IR ছাড়া — §৩/৫ দেখুন)
 ধাপ ৮ — সেলফ-কম্পাইলেশন মাইলস্টোন
@@ -182,7 +182,7 @@ M2 — কলমে-লেখা লেক্সার Rust লেক্সা�
 M3 — কলমে-লেখা লেক্সার + পার্সার কাজ করে
 M4 — কলমে-লেখা ফ্রন্টএন্ড Rust ফ্রন্টএন্ডের সাথে মেলে
 M5 — কলমে-লেখা সিমান্টিক অ্যানালাইজার কাজ করে
-M6 — কলমে-লেখা ফ্রন্টএন্ড + এক্সটার্ন-ব্রিজ নেটিভ বাইনারি তৈরি করে
+M6 — কলমে-লেখা ফ্রন্টএন্ড + এক্সটার্ন-ব্রিজ নেটিভ বাইনারি তৈরি করে ✅ acceptance slice
 M7 — কলম কম্পাইলার নিজেকে নিজে কম্পাইল করে (Stage 1 → Stage 2)
 M8 — Stage 2 আউটপুট == Stage 3 আউটপুট (bootstrap ভেরিফিকেশন)
 ```
@@ -206,7 +206,7 @@ Bootstrap স্টেজ পরিভাষা: **Stage 0** = বর্তম�
 
 ## ১০. M1–M6 — ধাপে-ধাপে এক্সিকিউশন প্ল্যান
 
-ভাষা ফ্রোজেন (`v1.5-frozen`, ২০২৬-০৯-০৮), তাই এখান থেকে শুরু। **M1–M5 এখনই করা যায়। M6 এখনো ব্লকড** — non-generic enum codegen সম্পন্ন হলেও generic types/first-class function native support এবং interpreter-side `এক্সটার্ন` call এখনো নেই।
+ভাষা ফ্রোজেন (`v1.5-frozen`, ২০২৬-০৯-০৮), তাই নতুন syntax যোগ না করে migration এগোবে। M1–M5-এর status তাদের নিজস্ব acceptance criteria অনুযায়ী যাচাই করতে হবে। M6-এর narrow acceptance ২০২৬-১২-০৫-এ end-to-end test-এ যাচাই হয়েছে: self-hosted smoke driver embedded source-এর lexer/parser/sema চালায়, তারপর parsed `প্রোগ্রাম` value bridge-এ দেয়। Bridge source text-কে Rust দিয়ে re-parse করে না; এটি সীমিত AST shape-কে Rust AST-তে রূপান্তর করে, যার ওপর Rust codegen pipeline-এর নিজস্ব sema চলে। Self-hosted sema-র imports/externs-সহ বিস্তৃত M5 acceptance এখনো প্রমাণিত নয়। M6 test target-এর count-সহ suite-এর বর্তমান মোট সংখ্যা §১১-এ দেওয়া।
 
 **সারা পথ জুড়ে যে নিয়মগুলো ভাঙবেন না** (§৯-এর ঝুঁকিগুলোর বাস্তব রূপ) —
 
@@ -281,13 +281,13 @@ checklist `selfhost/compiler/M3_CORPUS.md`-এ রাখা আছে।
 ### M4 — কলমে-লেখা ফ্রন্টএন্ড Rust ফ্রন্টএন্ডের সাথে মেলে
 
 1. `kolom ast --stable`-এর নির্ধারিত ফরম্যাট আগে স্থির ও বাস্তবায়ন করুন, তারপর self-hosted AST ডাম্পে একই ফরম্যাট ব্যবহার করুন।
-2. `scripts/diff-dump.sh` `lex`+`ast` **দুটোই** তুলনা করবে — সব ৭০ fixture ও কর্পাস।
+2. `scripts/diff-dump-selfhost.sh` ও `scripts/diff-ast-selfhost.sh` সব ৭২টি বর্তমান golden fixture-এ `lex`+`ast` তুলনা করবে।
 3. পার্স-এররও মেলান, শুধু সফল পার্স নয়।
 
 **বর্তমান অবস্থা:** stable format `docs/m4-ast-dump.md`-এ স্থির, Rust-এর
 `kolom ast --stable` dumper ও deterministic unit tests সম্পন্ন, এবং
 `selfhost/compiler/main_এস্ট.ক` ও `scripts/diff-ast-selfhost.sh` যোগ হয়েছে।
-Self-hosted বনাম Rust byte-for-byte execution যাচাই সম্পন্ন — সব ৭০ fixture-এ
+Self-hosted বনাম Rust byte-for-byte execution যাচাই সম্পন্ন — সব ৭২ fixture-এ
 lex (`scripts/diff-dump-selfhost.sh`) ও AST (`scripts/diff-ast-selfhost.sh`)
 দুই স্তরেই ০ মিসম্যাচ, পার্স/লেক্স-এরর রেকর্ডসহ। **ট্যাগ (`m4-frontend-parity`)।**
 এই বিন্দু থেকে কলম-ফ্রন্টএন্ড Rust-ফ্রন্টএন্ডের সমকক্ষ।
@@ -303,23 +303,37 @@ lex (`scripts/diff-dump-selfhost.sh`) ও AST (`scripts/diff-ast-selfhost.sh`)
 3. ownership/move চেকিং `kolom-sema` থেকেই পোর্ট করুন — §৪ অনুযায়ী নতুন করে ডিজাইন করার দরকার নেই।
 4. **ডায়াগনস্টিক প্যারিটিই এখানে আসল টেস্ট।** টাইপ-অ্যানোটেটেড AST ডাম্প এখনো নেই (`v2-prerequisites.md` §৭), তাই তুলনার ভিত্তি হবে ত্রুটি-বার্তা: প্রতিটা `*_err_*` fixture-এ বার্তা, লাইন, কলাম মিলতে হবে। position-keyed টাইপ-ডাম্প লিখলে আরও শক্ত হবে — M5-এর ভেতরেই ঐচ্ছিক কাজ।
 
+**বর্তমান যাচাই (ফোকাসড স্লাইস):** `cargo test -p kolom-cli --test selfhost_sema`
+দুটি integration test চালায়। এগুলো `21_stdlib_math`, `28_user_module` ও
+`54_extern_ffi`-তে false diagnostic নেই নিশ্চিত করে; sibling `.ক` imports
+recursiveভাবে merge হয়; user module-কে namespace হিসেবে ভুলভাবে ব্যবহার,
+duplicate function declarations, import ছাড়া stdlib access, এবং
+extern argument type mismatch ধরা পড়ে।
+Self-hosted sema extern signature-কে সাধারণ function-call checking-এ যুক্ত করে,
+আর বর্তমানে `গণিত`-এর `21_stdlib_math` fixture-এ ব্যবহৃত item-গুলো resolve করে।
+
+**M5 এখনো অসম্পূর্ণ:** এই focused checks সব stdlib signature, package imports,
+অথবা সব `*_err_*` fixture-এর Rust-compatible message/line/column parity প্রমাণ
+করে না। তাই নিচের M5 সমাপ্তির শর্ত এখনো বাকি; Stage 1 readiness-ও M5 parity
+যাচাই না হওয়া পর্যন্ত pending।
+
 **সমাপ্তির শর্ত:** সব ত্রুটি-fixture-এ বার্তা/অবস্থান মেলে, বৈধ প্রোগ্রামে কোনো মিথ্যা ত্রুটি নেই।
 
 ---
 
 ### M6 — কলমে-লেখা ফ্রন্টএন্ড + এক্সটার্ন-ব্রিজ নেটিভ বাইনারি তৈরি করে
 
-> ⛔ **এখনো শুরু করা যাবে না।** `এক্সটার্ন` শুধু নেটিভ কোডজেনে চলে (ইন্টারপ্রেটার সরাসরি প্রত্যাখ্যান করে)। M7 Stage 5-এর পর নন-জেনেরিক enum/`মিলাও` নেটিভে চলে, কিন্তু self-hosted frontend-এর generic types ও first-class function values এখনো native backend-এ নেই। অন্যদিকে interpreter-এ `এক্সটার্ন` call নেই; `55_module_stress` fixture-টা `এক্সটার্ন` শুধু *ঘোষণা* করে, কখনো কল করে না, তাই এই সংঘর্ষ টেস্ট-স্যুটে ধরা পড়েনি।
+> ✅ **নির্ধারিত M6 acceptance পূরণ হয়েছে (narrow smoke-program scope)।** `kolom-interp::run_with_host_extern` host-selected extern call করার hook দেয়; generic native C ABI বা dynamic loading যোগ করে না। `selfhost/compiler/test_m6_codegen.ক` self-hosted lexer/parser/sema চালিয়ে parsed `প্রোগ্রাম`-টি `kl_codegen_compile_ast`-এ দেয়। CLI ঐ `Value` থেকে সমর্থিত AST shape যাচাই করে Rust AST বানায়, Cranelift object তৈরি ও link করে, native executable-এর path ফেরত দেয়। Integration test সেই executable চালিয়ে প্রত্যাশিত output যাচাই করে।
 
-**ছেদটা শূন্য থেকে সরানোর দুটো পথ আছে — যেকোনো একটাই M6 খুলে দেয়:**
+**যাচাইকৃত AST সীমা:** unnamed app, কোনো import/struct/enum/function/extern/constant নেই, এবং ঠিক একটি expression statement: এক string literal-যুক্ত `লেখো` call। অন্য AST shape স্পষ্ট error দেয়। Rust source lexer/parser এই পথে চলে না; তবে Rust codegen pipeline reconstructed AST-তে Rust sema চালায়। Self-hosted sema সফল হওয়া bridge call-এর gate, তার semantic/type result backend-এ বহন করা হয় না।
 
-**পথ (খ) — ইন্টারপ্রেটারকে `এক্সটার্ন` কল করতে দিন।** M6-এর জন্য সম্ভবত অনেক ছোট কাজ, আর সরাসরি লক্ষ্যেই আঘাত করে: এই ধাপে কলম-ফ্রন্টএন্ড ইন্টারপ্রেটেড চলে, তাকে শুধু ব্যাকএন্ড-ব্রিজ **কল** করতে পারলেই হয়। ব্রিজ-ফাংশনগুলো ইন্টারপ্রেটারের সাথে একই বাইনারিতে থাকে, তাই ডায়নামিক লোডিং লাগে না — একটা স্ট্যাটিক ডিসপ্যাচ টেবিল আর `এক্সটার্ন` সিগনেচারে ব্যবহৃত হাতে-গোনা টাইপগুলোর মার্শালিং (`সংখ্যা`→i64, `দশমিক`→f64, `লেখা`→পয়েন্টার) যথেষ্ট। §৫-এ আগে এটা স্কোপের বাইরে রাখা হয়েছিল এই যুক্তিতে যে ইন্টারপ্রেটারে C ABI লেয়ার নেই — কিন্তু তখন লক্ষ্য ছিল সাধারণ FFI, আর এখানে দরকার শুধু নিজের বাইনারির ভেতরের কয়েকটা পরিচিত ফাংশন।
+**যাচাইকৃত পরীক্ষা:** `cargo test -p kolom-cli --bin kolom m6_ast_bridge_tests` malformed AST-তে পরিষ্কার error যাচাই করে; `cargo test -p kolom-cli --test build_standalone selfhost_frontend_extern_bridge_builds_and_runs_native_binary` self-hosted frontend থেকে executable তৈরি ও চালায়। Workspace-wide বর্তমান count §১১-এ।
 
-**পথ (ক) — native backend-এ frontend-এর বাকি feature যোগ করা।** নন-জেনেরিক enum layout/match/drop ও `অক্ষর` support M7-এ সম্পন্ন হয়েছে; `selfhost/compiler/main.ক`-ও native-এ build/run করে interpreter ও stable Rust lexer-এর সাথে ৬৩৭ রেকর্ডে মেলানো হয়েছে। M6-এর জন্য এখনো generic type substitution/specialization এবং first-class function values দরকার। এগুলো native compiler-এর উল্লেখযোগ্য কাজ; বিকল্পভাবে interpreter-side `এক্সটার্ন` bridge ছোট হলে সেটিই আগে করা যায়।
+**M6 acceptance-এর বাইরে বাকি:** AST bridge-এর বিস্তৃত coverage, imports/externs/module-aware self-hosted sema (M5 follow-up), full compiler-feature parity, এবং Stage 1/2 bootstrap—এসব এখনো যাচাই করা হয়নি। এগুলোর কোনোটিই narrow M6 pass-এর প্রমাণ নয়.
 
-**সুপারিশ:** M6-এর সময় এলে আগে (খ) মেপে দেখুন — সেটা ছোট হলে M6 অনেক আগে নামবে, আর (ক) তখন M7-এর প্রস্তুতি হিসেবে নিজের গতিতে এগোতে পারবে। দুটোর কোনোটাই M1–M5 আটকায় না, তাই সিদ্ধান্তটা এখন নেওয়ার দরকার নেই — শুধু জেনে রাখুন যে (ক)-ই একমাত্র পথ নয়।
+**পথ (ক) — native backend-এ frontend-এর বাকি feature যোগ করা।** নন-জেনেরিক enum layout/match/drop ও `অক্ষর` support, এবং standalone native first-class-function tests বিদ্যমান। তবে self-hosted compiler-এর সব ব্যবহৃত feature native-এ চলে—এবং এই পথের মাধ্যমে bridge/bootstrap acceptance পূরণ হয়েছে—এমন end-to-end যাচাই এই নথির বর্তমান snapshot-এ নেই। Native gap তালিকা ও self-hosted compiler-এর ব্যবহৃত construct মিলিয়ে নির্দিষ্ট কাজ নির্ধারণ করুন; generic type support-কে isolated fixture থেকে সম্পূর্ণ/সাউন্ড ধরে নেবেন না।
 
-যেটাই বেছে নিন, M6 নিজে এরপর সোজা: §৫ অনুযায়ী ব্যাকএন্ড-বাউন্ডারি `এক্সটার্ন` দিয়ে, কোনো নতুন IR ছাড়া (§৩)।
+**পরবর্তী ধাপ:** M5-এর বিস্তৃত self-hosted sema coverage এবং Stage 1/2 bootstrap এগিয়ে নিন। Native backend-এর feature gap ও compiler compatibility M7-এর কাজ; isolated native tests দিয়ে self-hosted compiler compatibility ধরে নেবেন না।
 
 **সমাপ্তির শর্ত:** কলমে-লেখা ফ্রন্টএন্ড + Rust ব্যাকএন্ড-ব্রিজ মিলে একটা চলন্ত নেটিভ বাইনারি তৈরি করে।
 

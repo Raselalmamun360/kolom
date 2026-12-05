@@ -27,6 +27,7 @@ The modules are organized by naming convention since Kolom doesn't currently sup
 - `main_সিমা_simple.ক` - Simplified sema test driver
 - `test_parser.ক` - Parser integration test
 - `test_lvalue.ক` - Complex lvalue test
+- `crates/kolom-cli/tests/selfhost_sema.rs` - Focused M5 integration coverage
 
 ### Verification & Analysis
 - `verify_m5.sh` - Verification script for M5 self-hosting
@@ -83,18 +84,20 @@ timeout 10s cargo run --bin kolom -- run test_lvalue.ক
 - **M1 (Lexer)**: ✅ Complete
 - **M2 (Parser)**: ✅ Complete
 - **M3 (AST)**: ✅ Complete
-- **M4 (Type System)**: ✅ Complete
-- **M5 (Semantic Analyzer)**: ✅ Complete
+- **M4 (AST parity)**: ✅ Complete
+- **M5 (Semantic Analyzer)**: 🟡 Import, sibling-module, math-stdlib, and extern slices are tested; full diagnostic parity is pending
 
 ## Known Limitations
 
-1. **Import Expansion**: The interpreter expands imports inline during type-checking, causing confusing line numbers in error messages. Workaround: Use the Rust compiler's AST command for verification.
+1. **Import Expansion**: The M5 driver resolves sibling `.ক` modules recursively, but the interpreter still expands imports inline during type-checking, which can make diagnostics point into expanded source.
 
 2. **Global Enum Namespace**: Enum variants share a global namespace, requiring manual suffix management. Collision detection is available via `check_enum_collisions.sh`.
 
 3. **Interpreter Complex Expressions**: Some complex expressions are not fully supported in the interpreter. Array indexing and field assignment on lvalues now work.
 
 4. **Module Organization**: Kolom doesn't support subdirectory imports, so a flat structure with naming conventions is used.
+
+5. **Sema Coverage**: The self-hosted stdlib signature table is currently focused on the math functions exercised by `21_stdlib_math`; full stdlib signatures and parity across all error fixtures remain unverified. Package module resolution is also outside the driver's sibling-file resolver.
 
 ## Future Improvements
 

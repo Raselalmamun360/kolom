@@ -123,14 +123,43 @@
         বাইনারি_এক(op, left, right) => শেষ_রো(এক্সপ্র_ডাম্প(এক্সপ্র_ডাম্প(রেকর্ড(শুরু_রো(out, "expr_binary", p.লাইন, p.কলাম), "operator", p.লাইন, p.কলাম, অপ_নাম(op)), মান(left)), মান(right)), "expr_binary"),
         অ্যাসাইন_এক(target, rhs) => শেষ_রো(এক্সপ্র_ডাম্প(এলভ্যালু_ডাম্প(শুরু_রো(out, "expr_assign", p.লাইন, p.কলাম), target), মান(rhs)), "expr_assign"),
         ফিল্ডঅ্যাসাইন_এক(base, field, rhs) => শেষ_রো(এক্সপ্র_ডাম্প(আইডি_ডাম্প(আইডি_ডাম্প(শুরু_রো(out, "expr_field_assign", p.লাইন, p.কলাম), base), field), মান(rhs)), "expr_field_assign"),
+        নেস্টেড_এক(block) => শেষ_রো(ব্লক_ডাম্প(শুরু_রো(out, "expr_nested", p.লাইন, p.কলাম), block), "expr_nested"),
         ম্যাচ_এক(value) => ম্যাচ_ডাম্প(out, value)
     }
 }
 
 ফাংশন এলভ্যালু_ডাম্প(লেখা out, এলভ্যালু value) -> লেখা {
-    ধরি r = আইডি_ডাম্প(শুরু_রো(out, "lvalue", value.বেস.পজ.লাইন, value.বেস.পজ.কলাম), value.বেস)
-    প্রতি (index : value.ইনডেক্স) { r = এক্সপ্র_ডাম্প(r, index) }
-    যদি (আছে_বি(value.ফিল্ড)) { r = আইডি_ডাম্প(r, খুলুন_বি(value.ফিল্ড, value.বেস)) }
+    ধরি pos = value.বেস.পজ
+    ধরি r = শুরু_রো(out, "lvalue", pos.লাইন, pos.কলাম)
+    যদি (দৈর্ঘ্য(value.ইনডেক্স) == ০ এবং আছে_বি(value.ফিল্ড)) {
+        r = শুরু_রো(r, "expr_qualified", pos.লাইন, pos.কলাম)
+        r = আইডি_ডাম্প(r, value.বেস)
+        r = আইডি_ডাম্প(r, খুলুন_বি(value.ফিল্ড, value.বেস))
+        r = শেষ_রো(r, "expr_qualified")
+    } নাহলে যদি (দৈর্ঘ্য(value.ইনডেক্স) == ০) {
+        r = শুরু_রো(r, "expr_ident", pos.লাইন, pos.কলাম)
+        r = আইডি_ডাম্প(r, value.বেস)
+        r = শেষ_রো(r, "expr_ident")
+    } নাহলে {
+        r = শুরু_রো(r, "expr_postfix", pos.লাইন, pos.কলাম)
+        ধরি ident = শুরু_রো(r, "expr_ident", pos.লাইন, pos.কলাম)
+        ident = আইডি_ডাম্প(ident, value.বেস)
+        r = শেষ_রো(ident, "expr_ident")
+        ধরি i = ০
+        যতক্ষণ (i < দৈর্ঘ্য(value.ইনডেক্স)) {
+            ধরি index = value.ইনডেক্স[i]
+            ধরি index_pos = value.ইনডেক্স_পজ[i]
+            ধরি suffix = শুরু_রো(r, "suffix_index", index_pos.লাইন, index_pos.কলাম)
+            r = শেষ_রো(এক্সপ্র_ডাম্প(suffix, index), "suffix_index")
+            i = i + ১
+        }
+        যদি (আছে_বি(value.ফিল্ড)) {
+            ধরি field = খুলুন_বি(value.ফিল্ড, value.বেস)
+            ধরি suffix = শুরু_রো(r, "suffix_field", field.পজ.লাইন, field.পজ.কলাম)
+            r = শেষ_রো(আইডি_ডাম্প(suffix, field), "suffix_field")
+        }
+        r = শেষ_রো(r, "expr_postfix")
+    }
     রিটার্ন শেষ_রো(r, "lvalue")
 }
 
@@ -176,7 +205,7 @@
         ইফ_স্ট(v) => ইফ_ডাম্প(out, v),
         লুপ_স্ট(v) => শেষ_রো(ব্লক_ডাম্প(এক্সপ্র_ডাম্প(শুরু_রো(out, "stmt_loop", v.পজ.লাইন, v.পজ.কলাম), v.গণনা), v.বডি), "stmt_loop"),
         হোয়াইল_স্ট(v) => শেষ_রো(ব্লক_ডাম্প(এক্সপ্র_ডাম্প(শুরু_রো(out, "stmt_while", v.পজ.লাইন, v.পজ.কলাম), v.শর্ত), v.বডি), "stmt_while"),
-        ফরইচ_স্ট(v) => শেষ_রো(ব্লক_ডাম্প(এক্সপ্র_ডাম্প(আইডি_ডাম্প(শুরু_রো(out, "stmt_foreach", v.পজ.লাইন, v.পজ.কলাম), v.ভ্যার), v.ইটার), v.বডি), "stmt_foreach"),
+        ফরইচ_স্ট(v) => শেষ_রো(ব্লক_ডাম্প(এক্সপ্র_ডাম্প(প্যাটার্ন_ডাম্প(শুরু_রো(out, "stmt_foreach", v.পজ.লাইন, v.পজ.কলাম), ভ্যারিয়েন্ট_প্যা(v.ভ্যার, [], v.ভ্যার.পজ)), v.ইটার), v.বডি), "stmt_foreach"),
         রিটার্ন_স্ট(v) => শেষ_রো(ঐচ্ছিক_এক্সপ্র_ডাম্প(শুরু_রো(out, "stmt_return", v.পজ.লাইন, v.পজ.কলাম), v.মান), "stmt_return"),
         ব্রেক_স্ট(pos) => রেকর্ড(out, "stmt_break", pos.লাইন, pos.কলাম, ""),
         কন্টিনিউ_স্ট(pos) => রেকর্ড(out, "stmt_continue", pos.লাইন, pos.কলাম, ""),

@@ -181,6 +181,9 @@ struct Interp<'o> {
     /// for path (খ) - interpreter can call extern functions directly.
     extern_funcs: HashSet<String>,
     argv: Vec<String>,
+    host_extern: Option<
+        &'o mut (dyn FnMut(&str, &[Value]) -> Result<Option<Value>, String> + 'o),
+    >,
 }
 
 pub fn run(prog: &Program, out: &mut dyn Write) -> Result<(), InterpError> {
@@ -209,6 +212,30 @@ pub fn run_with_io(
     argv: Vec<String>,
     input: &mut dyn LineInput,
 ) -> Result<(), InterpError> {
+    run_with_io_and_host_extern(prog, out, argv, input, None)
+}
+
+/// As `run_with_argv`, but lets the embedding host handle selected externs.
+/// Returning `Ok(None)` preserves the interpreter's built-in extern dispatch.
+pub fn run_with_host_extern(
+    prog: &Program,
+    out: &mut dyn Write,
+    argv: Vec<String>,
+    host_extern: &mut dyn FnMut(&str, &[Value]) -> Result<Option<Value>, String>,
+) -> Result<(), InterpError> {
+    let mut input = StdinInput;
+    run_with_io_and_host_extern(prog, out, argv, &mut input, Some(host_extern))
+}
+
+fn run_with_io_and_host_extern<'o>(
+    prog: &Program,
+    out: &'o mut dyn Write,
+    argv: Vec<String>,
+    input: &'o mut dyn LineInput,
+    host_extern: Option<
+        &'o mut (dyn FnMut(&str, &[Value]) -> Result<Option<Value>, String> + 'o),
+    >,
+) -> Result<(), InterpError> {
     let seed_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as u64)
@@ -225,6 +252,7 @@ pub fn run_with_io(
         variants: HashMap::new(),
         extern_funcs: HashSet::new(),
         argv,
+        host_extern,
     };
     for s in &prog.structs {
         let field_names: Vec<String> = s.fields.iter().map(|(n, _)| n.name.clone()).collect();
@@ -2645,6 +2673,13 @@ impl<'o> Interp<'o> {
             .map(|e| self.eval(e))
             .collect::<Result<_, _>>()?;
 
+        if let Some(handler) = self.host_extern.as_deref_mut() {
+            match handler(name, &arg_values).map_err(|message| err(pos, message))? {
+                Some(value) => return Ok(value),
+                None => {}
+            }
+        }
+
         // Dispatch to known extern functions from kolom-runtime
         match name {
             // Error handling functions
@@ -2907,21 +2942,6 @@ impl<'o> Interp<'o> {
                 }
             }
 
-            // M6 Codegen bridge functions
-            "kl_codegen_compile" => {
-                if arg_values.len() != 1 {
-                    return Err(err(pos, format!("kl_codegen_compile expects 1 argument, got {}", arg_values.len())));
-                }
-                match &arg_values[0] {
-                    Value::Txt(source) => {
-                        // In interpreter, we can't actually call the Rust codegen
-                        // (that would require linking the full compiler)
-                        // So we return an error for now
-                        Err(err(pos, "kl_codegen_compile only works in native build, not interpreter".to_string()))
-                    }
-                    _ => Err(err(pos, "kl_codegen_compile expects a string".to_string())),
-                }
-            }
             "kl_free_c_string" => {
                 // No-op in interpreter (no manual memory management)
                 Ok(Value::Null)
@@ -3710,6 +3730,59 @@ mod tests {
         let mut input = FakeInput(VecDeque::new());
         let out = run_src(src, &mut input).unwrap();
         assert_eq!(out, "\n");
+    }
+
+    #[test]
+    fn host_extern_handles_selected_calls_and_builtin_externs_still_fall_through() {
+        let src = r#"
+এক্সটার্ন "C" {
+    ফাংশন kl_codegen_compile(লেখা source) -> লেখা
+    ফাংশন kl_print_text(লেখা text) -> ফাঁকা
+}
+অ্যাপ {
+    লেখো(kl_codegen_compile("source"))
+    kl_print_text("builtin")
+}
+"#;
+        let (tokens, lex_errs) = kolom_lexer::lex(src);
+        assert!(lex_errs.is_empty(), "lex errors: {:?}", lex_errs);
+        let (prog, parse_errs) = kolom_syntax::parse(tokens);
+        assert!(parse_errs.is_empty(), "parse errors: {:?}", parse_errs);
+        let mut out = Vec::new();
+        let mut host = |name: &str, args: &[Value]| match (name, args) {
+            ("kl_codegen_compile", [Value::Txt(source)]) => {
+                assert_eq!(source, "source");
+                Ok(Some(Value::Txt("compiled.exe".to_string())))
+            }
+            ("kl_codegen_compile", _) => Err("kl_codegen_compile expects one string".to_string()),
+            _ => Ok(None),
+        };
+
+        run_with_host_extern(&prog, &mut out, Vec::new(), &mut host).unwrap();
+        assert_eq!(String::from_utf8(out).unwrap(), "compiled.exe\nbuiltin\n");
+    }
+
+    #[test]
+    fn host_extern_errors_are_reported_at_the_call_site() {
+        let src = r#"
+এক্সটার্ন "C" {
+    ফাংশন kl_codegen_compile(লেখা source) -> লেখা
+}
+অ্যাপ {
+    kl_codegen_compile("invalid")
+}
+"#;
+        let (tokens, lex_errs) = kolom_lexer::lex(src);
+        assert!(lex_errs.is_empty(), "lex errors: {:?}", lex_errs);
+        let (prog, parse_errs) = kolom_syntax::parse(tokens);
+        assert!(parse_errs.is_empty(), "parse errors: {:?}", parse_errs);
+        let mut out = Vec::new();
+        let mut host = |_: &str, _: &[Value]| Err("backend rejected source".to_string());
+
+        let error = run_with_host_extern(&prog, &mut out, Vec::new(), &mut host).unwrap_err();
+        assert_eq!(error.line, 6);
+        assert_eq!(error.col, 5);
+        assert_eq!(error.message, "backend rejected source");
     }
 
     // ---- সময় (time) ----

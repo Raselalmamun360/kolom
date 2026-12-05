@@ -295,6 +295,133 @@ fn build_extern_ffi_links_and_calls_real_symbol() {
     );
 }
 
+#[test]
+fn selfhost_frontend_extern_bridge_builds_and_runs_native_binary() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+    let driver = repo
+        .join("selfhost")
+        .join("compiler")
+        .join("test_m6_codegen.ক");
+    let sysroot = sysroot().unwrap_or_else(|e| panic!("cannot assemble sysroot: {e}"));
+    let run_driver = Command::new(kolom_exe())
+        .arg("run")
+        .arg(&driver)
+        .env("PATH", path_without_c_compilers())
+        .env("KOLOM_SYSROOT", &sysroot)
+        .output()
+        .expect("failed to run M6 self-hosting driver");
+    assert!(
+        run_driver.status.success(),
+        "M6 driver failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&run_driver.stdout),
+        String::from_utf8_lossy(&run_driver.stderr)
+    );
+
+    let output = String::from_utf8_lossy(&run_driver.stdout);
+    let mut lines = output.lines();
+    assert_eq!(lines.next(), Some("M6_FRONTEND_OK"));
+    let exe = PathBuf::from(lines.next().expect("M6 bridge printed no executable path"));
+    assert!(lines.next().is_none(), "unexpected extra M6 driver output");
+    assert!(
+        exe.starts_with(std::env::temp_dir()),
+        "M6 executable path escaped the system temp directory: {}",
+        exe.display()
+    );
+    let expected_exe = format!("m6_output{}", std::env::consts::EXE_SUFFIX);
+    assert_eq!(
+        exe.file_name().and_then(|name| name.to_str()),
+        Some(expected_exe.as_str())
+    );
+    let build_dir = exe.parent().expect("M6 executable has no build directory");
+    let build_dir_name = build_dir
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("");
+    assert!(
+        build_dir_name.starts_with("kolom-m6-"),
+        "M6 executable has an unexpected build directory: {}",
+        build_dir.display()
+    );
+    let run_exe = Command::new(&exe)
+        .output()
+        .expect("failed to run M6-generated executable");
+    assert!(
+        run_exe.status.success(),
+        "M6-generated executable failed:\n{}",
+        String::from_utf8_lossy(&run_exe.stderr)
+    );
+    assert_eq!(
+        String::from_utf8_lossy(&run_exe.stdout).replace("\r\n", "\n"),
+        "Hello from compiled binary!\n"
+    );
+
+    std::fs::remove_file(&exe).expect("failed to remove M6-generated executable");
+    std::fs::remove_dir(build_dir).expect("failed to remove empty M6 build directory");
+}
+
+fn assert_selfhost_ast_matches_rust(
+    kolom: &Path,
+    driver: &Path,
+    source: &Path,
+    label: &str,
+) {
+    let reference = Command::new(kolom)
+        .args(["ast", "--stable"])
+        .arg(source)
+        .output()
+        .expect("failed to run Rust stable AST dumper");
+    assert!(
+        reference.status.success(),
+        "{label}: Rust stable AST failed:\n{}",
+        String::from_utf8_lossy(&reference.stderr)
+    );
+
+    let selfhosted = Command::new(kolom)
+        .arg("চালাও")
+        .arg(driver)
+        .arg(source)
+        .output()
+        .expect("failed to run self-hosted AST dumper");
+    assert!(
+        selfhosted.status.success(),
+        "{label}: self-hosted AST failed:\n{}",
+        String::from_utf8_lossy(&selfhosted.stderr)
+    );
+
+    assert_eq!(
+        String::from_utf8_lossy(&selfhosted.stdout),
+        String::from_utf8_lossy(&reference.stdout),
+        "{label}: self-hosted stable AST differs from Rust"
+    );
+}
+
+#[test]
+fn selfhost_ast_matches_rust_on_m4_regressions() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+    let driver = repo
+        .join("selfhost")
+        .join("compiler")
+        .join("main_এস্ট.ক");
+    let kolom = kolom_exe();
+
+    for fixture in [
+        "03_functions",
+        "19_ok_for_each",
+        "48_compound_assign",
+        "53_generics",
+        "71_block_expr",
+    ] {
+        assert_selfhost_ast_matches_rust(
+            &kolom,
+            &driver,
+            &fixture_dir(fixture).join("main.ক"),
+            fixture,
+        );
+    }
+
+    assert_selfhost_ast_matches_rust(&kolom, &driver, &driver, "self-hosted compiler source");
+}
+
 /// Regression test for a native STATUS_STACK_OVERFLOW crash found during a
 /// pre-v2.0 completeness pass (docs/v2-prerequisites.md §৬): a natively-
 /// compiled recursive Kolom function overflowed PE's default stack reserve

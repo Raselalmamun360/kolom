@@ -223,12 +223,13 @@
 
 **লক্ষ্য:** কলম-এর নিজস্ব কম্পাইলার কলম ভাষাতেই লেখা, প্রোডাকশন-গ্রেড টুলিংসহ।
 
-**অবস্থা:** ✅ **প্রি-রিকুইজিট সব বন্ধ, ভাষা ফ্রোজেন — ট্যাগ `v1.5-frozen` (২০২৬-০৯-০৮)। v2.0-এর কাজ শুরু করা যায়।**
+**অবস্থা (কোড-ভিত্তিক snapshot, ২০২৬-১২-০৫):** 🟡 v2.0-এর কাজ চলছে, কিন্তু সেলফ-হোস্টেড টুলচেইন সম্পন্ন বা রিলিজ হয়নি। CLI এখনো `১.০.০` রিপোর্ট করে। `cargo test --workspace --no-fail-fast`: ১৬৫ পাস, ০ ব্যর্থ; ৪২টি test target। Interpreter golden fixture: ৭২/৭২ পাস।
 
 শুরুর আগে v1.x-এ যা শেষ করা দরকার ছিল (ভাষা-ফিচার, FFI, স্পেসিফিকেশন-ফ্রিজ, টেস্ট-হারনেস) তার সম্পূর্ণ হিসাব [`v2-prerequisites.md`](v2-prerequisites.md)-এ; এখন **কীভাবে** migrate হবে তার ধাপে-ধাপে পরিকল্পনা [`self-hosting-plan.md`](self-hosting-plan.md) §১০-এ (M1–M6)।
 
-- **M1–M5 এখনই করা যায়** — সবই ইন্টারপ্রেটেড: কলমে-লেখা লেক্সার, পার্সার ও সিমান্টিক অ্যানালাইজার, প্রতিটা ধাপে Rust ফ্রন্টএন্ডের সাথে ডিফারেনশিয়াল টেস্ট (`scripts/diff-dump.sh`)।
-- **M6 ব্লকড** — ব্যাকএন্ড-ব্রিজের `এক্সটার্ন` শুধু নেটিভ কোডজেনে চলে, অথচ কলমে-লেখা ফ্রন্টএন্ড এনাম/জেনেরিক্স/প্রথম-শ্রেণির ফাংশনের উপর দাঁড়ানো, যা শুধু ইন্টারপ্রেটারে চলে। এর আসল পূর্বশর্ত §১-এর **নেটিভ enum কোডজেন** (`অক্ষর`-এর নেটিভ সাপোর্ট সহ), যা M1–M5-এর সমান্তরালে করা যায়।
+- **ইতিমধ্যে যাচাই করা:** M4 lexer ও AST parity ৭২/৭২; Stage 0-compiled native self-hosted AST driver নিজের compiler source-এ Rust stable AST-এর সঙ্গে মেলে; match statement-এর sema/interpreter/native execution; `এবং`/`অথবা`-র short-circuit semantics; generics-এর regression fixture ও native first-class-function standalone tests; M6-এর narrow end-to-end self-hosted AST → Rust backend bridge acceptance।
+- **এখনো বাকি:** Stage 1/2 bootstrap acceptance; broader self-hosted sema coverage; interpreter-এ generic extern call; `প্রতি`-তে tuple pattern, tuple-index sema support, interpreter complex lvalue। এগুলো বর্তমান কোডে দেখা নির্দিষ্ট gap; পূর্ণ milestone criteria [`self-hosting-plan.md`](self-hosting-plan.md)-এ।
+- **সীমা:** ১৬৫টি workspace test pass release sign-off নয়। macOS ও Linux/Android native UI এখনো পরিকল্পিত; স্পেসিফিকেশনগুলোও Draft (`roadmap.md` §১৩)।
 
 - [ ] সেলফ-হোস্টেড কম্পাইলার
 - [ ] ইনক্রিমেন্টাল কম্পাইলেশন

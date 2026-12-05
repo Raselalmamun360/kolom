@@ -214,8 +214,19 @@
 - [x] কম্পাইল-স্পিড বেঞ্চমার্ক করা ও গ্রহণযোগ্য (৩,০০০+ লাইনে নেটিভ কম্পাইল ~১৫০ms রিলিজ-বিল্ডে)
 - [x] গিট ক্লিন, প্রতিটা ধাপ কমিটেড, checkpoint ট্যাগড (`v2-prereqs-lang-complete`) ও ফ্রিজ ট্যাগড (`v1.5-frozen`, ২০২৬-০৯-০৮)
 
-**অবস্থা সারাংশ:** ✅ **সব প্রি-রিকুইজিট বন্ধ। ভাষা ফ্রোজেন (`v1.5-frozen`, ২০২৬-০৯-০৮) — v2.0 শুরু করা যায়।**
-
-পরবর্তী কাজ `self-hosting-plan.md`-এ: §১০-এর M1–M6 ধাপে-ধাপে পরিকল্পনা অনুসরণ করুন। নন-জেনেরিক enum-এর নেটিভ কোডজেন ও Stage 5 self-host verification সম্পন্ন। **M6 এখনো ব্লকড**: interpreter এখনো `এক্সটার্ন` কল করতে পারে না, আর native backend-এ generic types ও first-class function values বাকি। সম্ভাব্য পথ ও নির্ভরতা `self-hosting-plan.md` §১০-এর M6-এ আপডেট করা আছে।
+**প্রি-রিকুইজিট পরিকল্পনার সারাংশ:** ভাষা-ফ্রিজ ট্যাগ `v1.5-frozen` (২০২৬-০৯-০৮)। ২০২৬-১২-০৫-এর code snapshot-এ v2.0 এখনো সম্পন্ন নয়; test count ও gap list-এর authoritative current summary নিচে §১১-এ।
 
 **ফ্রিজের অর্থ কী** — সিনট্যাক্স ও সিমান্টিক্স এখন থেকে স্থির। বাগফিক্স, ডায়াগনস্টিক-উন্নতি, আর *সীমাবদ্ধতা শিথিল করা* (যা আগের বৈধ সোর্সকে অবৈধ করে না) এখনো চলবে — যেমন উপরে মুলতুবি রাখা ভ্যারিয়েন্ট-নেমস্পেস। যা **চলবে না**: নতুন সিনট্যাক্স বা এমন পরিবর্তন যা ইতিমধ্যে-লেখা কলম সোর্স ভাঙে। এই লাইনটা টানার কারণ একটাই — এর পরে কলমে-লেখা কম্পাইলার-সোর্স জমতে শুরু করবে, আর তখন প্রতিটা ভাষা-পরিবর্তনের দাম দুই জায়গায় দিতে হবে।
+
+---
+
+## ১১. বর্তমান কোড-ভিত্তিক অবস্থা (২০২৬-১২-০৫)
+
+- `cargo test --workspace --no-fail-fast`: **১৬৫ পাস, ০ ব্যর্থ**, ৪২টি test target।
+- Interpreter golden fixture: **৭২/৭২ পাস**; workspace suite-এর native standalone tests-ও পাস।
+- M4 lexer ও AST differential: **৭২/৭২ exact match**; Stage 0-compiled native AST driver নিজের compiler source-এর dump-এ Rust stable AST-এর সঙ্গে মেলে।
+- Match statement এখন sema, interpreter ও native codegen-এ রয়েছে; `এবং`/`অথবা` short-circuit দুই backend-এ পরীক্ষা করা হয়েছে।
+- Generic struct inference regression ও empty-array diagnostic ঠিক করা হয়েছে; interpreter extern call-এর native-only error নির্দিষ্ট ও Bengali-তে।
+- **v2.0 এখনো সম্পন্ন নয়:** M4 parity ও native AST-driver preflight Stage 1 bootstrap acceptance নয়; M6-এর narrow frontend→backend acceptance যাচাই হয়েছে, কিন্তু Stage 1/2 bootstrap বাকি; broader self-hosted sema coverage ও M6 AST bridge coverage বাকি; generic interpreter extern call বাস্তবায়িত/যাচাই হয়নি; source scan-এ tuple-pattern `প্রতি`, struct tuple-index এবং interpreter complex-lvalue সীমাবদ্ধতা দেখা যায়। Native target/platform completeness-ও আলাদাভাবে যাচাই করতে হবে।
+
+বর্তমান milestone- ও release-status-এর authoritative summary [`roadmap.md` §১৪](roadmap.md) এবং [`self-hosting-plan.md`](self-hosting-plan.md)-এ। Test count release certification বা সম্পূর্ণ feature parity প্রমাণ করে না।

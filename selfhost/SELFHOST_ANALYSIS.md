@@ -69,12 +69,11 @@ Documentation & Verification:
 - Difficult debugging
 - Test drivers fail due to interpreter limitations
 
-**Solution**: Use Rust compiler's AST command for verification
-```bash
-cargo run --bin kolom -- ast সিমা.ক
-```
+**Current handling**: `main_সিমা.ক` resolves sibling `.ক` imports before running
+the self-hosted analyzer. The interpreter's general import expansion can still
+make diagnostics refer to expanded source locations.
 
-**Verification Script**: `verify_m5.sh` successfully validates sema module parsing
+**Verification**: `verify_m5.sh` runs the focused self-hosted sema integration tests.
 
 ### 2. Extern C Dependencies (MEDIUM PRIORITY) ✅ FIXED
 **Problem**: `সিমা.ক` relied on `extern "C"` functions that required runtime coupling:
@@ -254,11 +253,11 @@ Test Drivers (depend on implementation)
 
 ## Verification Status
 
-### M5 Self-Hosting Status ✅
-- **Sema Module Parsing**: ✅ Confirmed working
-- **AST Structure**: ✅ All components present
-- **Extern Functions**: ✅ Properly declared
-- **Type System**: ✅ Correctly implemented
+### M5 Self-Hosting Status 🟡
+- **Imports**: ✅ Standard imports and recursive sibling-module merging are tested.
+- **Extern functions**: ✅ Signature registration and argument type checking are tested.
+- **Math stdlib**: ✅ The `21_stdlib_math` fixture passes; other stdlib signature tables are incomplete.
+- **Diagnostic parity**: ⏳ Matching all error fixtures and positions remains unverified.
 
 ### Verification Method
 ```bash
@@ -266,31 +265,16 @@ cd E:/Kolom/selfhost/compiler
 bash verify_m5.sh
 ```
 
-**Current Status**: All checks passed - sema module is ready for M5
+**Current Status**: The focused checks pass; this is not full M5 acceptance.
 
 ## Conclusion
 
-The self-host codebase is well-structured with clear separation of concerns and no circular dependencies. All HIGH and MEDIUM priority issues have been addressed:
-
-1. ✅ **Interpreter limitations** - Complex lvalue support added, early return already supported
-2. ✅ **Runtime coupling** - All extern C dependencies removed, fully self-hosted
-3. ✅ **Generic system limitations** - Enhanced with generic utilities for Option<T>
-4. ✅ **Enum collisions** - Documented and validated with automated checker
-5. ✅ **Module organization** - README added documenting structure (subdirectory imports blocked by language limitation)
-
-The core implementation is solid and ready for M5 self-hosting. Verification passes:
-- ✅ Sema module parses successfully
-- ✅ Function declarations present
-- ✅ Struct declarations present
-- ✅ No extern dependencies (fully self-hosted)
-
-Documentation:
-- ✅ README.md added with module structure and usage
-- ✅ enum_variant_analysis.md with collision analysis
-- ✅ verify_m5.sh enhanced with extern dependency check
-- ✅ check_enum_collisions.sh for automated validation
-
-The self-hosted compiler is now future-proof with all critical issues resolved. Remaining limitations are either language features (subdirectory imports, enum namespacing) or acceptable workarounds (import expansion).
+The self-hosted components and focused M5 tests are present, but the semantic
+analyzer is not yet at the documented milestone acceptance. The verification
+script now exercises imported math calls, recursive sibling modules,
+duplicate declarations, extern calls, and negative lookup/type-check cases.
+Full error-fixture diagnostic parity, complete stdlib signatures, and
+package-module handling remain open.
 
 ## Files Analyzed
 - 16 `.ক` files (Bengali Kolom source files)

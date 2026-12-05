@@ -39,5 +39,5 @@ reported as `ERR<TAB>phase<TAB>line<TAB>column<TAB>message` and the command
 returns failure. A successful dump must contain no `Debug` formatting.
 
 The self-hosted dumper must emit the same records from the structures in
-`selfhost/compiler/এস্ট.ক`. M4 is complete only when all 70 golden fixtures
-match at the lexer, AST, and diagnostic levels.
+`selfhost/compiler/এস্ট.ক`. M4 is complete only when all 72 current golden
+fixtures match at the lexer, AST, and diagnostic levels.
