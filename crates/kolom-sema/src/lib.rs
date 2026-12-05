@@ -1679,7 +1679,7 @@ impl Ck {
                                 v.name.pos,
                                 "খালি অ্যারের টাইপ অনুমান করা যায় না — ঘোষণায় ': টাইপ[]' দিন".to_string(),
                             );
-                            Ty::Err
+                            return Ty::Err;
                         } else {
                             t
                         }
@@ -2041,7 +2041,77 @@ impl Ck {
                 Ty::Null
             }
             Stmt::Display(_) => Ty::Null,
-            Stmt::Match(_) => Ty::Null, // TODO: implement match statement type checking
+            Stmt::Match(m) => {
+                let scrutinee_ty = self.expr(&m.scrutinee).unwrap_or(Ty::Unknown);
+                let (enum_name, variants) = match &scrutinee_ty {
+                    Ty::Enum(name, _) => (
+                        Some(name.clone()),
+                        self.enums.get(name).cloned().unwrap_or_default(),
+                    ),
+                    Ty::Unknown | Ty::Err => (None, Vec::new()),
+                    _ => (None, Vec::new()),
+                };
+                let mut covered = std::collections::HashSet::new();
+                let mut has_wildcard = false;
+                for arm in &m.arms {
+                    let pre = self.snapshot();
+                    self.scopes.push(HashMap::new());
+                    match &arm.pattern {
+                        Pattern::Wildcard(pos) => {
+                            if has_wildcard {
+                                self.err(*pos, "'_'-এর পর আরেকটি '_' শাখা অপ্রয়োজনীয়".to_string());
+                            }
+                            has_wildcard = true;
+                        }
+                        Pattern::Variant { name, binds, pos } => {
+                            if !covered.insert(name.name.clone()) {
+                                self.err(*pos, format!("'{}' প্যাটার্ন একাধিকবার", name.name));
+                            }
+                            if let Some((_, payload)) = variants.iter().find(|(v, _)| v == &name.name) {
+                                if payload.len() != binds.len() {
+                                    self.err(*pos, format!("'{}' প্যাটার্নে {}টি বাইন্ডিং দরকার, {}টি দেওয়া হয়েছে", name.name, payload.len(), binds.len()));
+                                }
+                                for (bind, ty) in binds.iter().zip(payload.iter()) {
+                                    self.define_var(bind, ty.clone(), false);
+                                }
+                            } else if enum_name.is_some() {
+                                self.err(*pos, format!("'{}' নামে কোনো ভ্যারিয়েন্ট নেই", name.name));
+                            }
+                        }
+                        Pattern::Qualified { variant, binds, pos, .. } => {
+                            if let Some((_, payload)) = variants.iter().find(|(v, _)| v == &variant.name) {
+                                for (bind, ty) in binds.iter().zip(payload.iter()) {
+                                    self.define_var(bind, ty.clone(), false);
+                                }
+                            } else if enum_name.is_some() {
+                                self.err(*pos, format!("'{}' নামে কোনো ভ্যারিয়েন্ট নেই", variant.name));
+                            }
+                        }
+                        Pattern::Tuple(items, _) => {
+                            for item in items {
+                                if let Pattern::Wildcard(_) = item {
+                                    continue;
+                                }
+                            }
+                        }
+                        Pattern::Literal(_, _) => {}
+                    }
+                    for stmt in &arm.body.stmts {
+                        let _ = self.check_stmt(stmt);
+                    }
+                    self.scopes.pop();
+                    self.restore(pre);
+                }
+                if let Some(name) = enum_name {
+                    if !has_wildcard {
+                        let enum_variants = self.enums.get(&name).cloned().unwrap_or_default();
+                        if enum_variants.iter().any(|(v, _)| !covered.contains(v)) {
+                            self.err(m.pos, "'মিলাও'-এর এনাম ভ্যারিয়েন্ট সব শাখায় কভার করা হয়নি".to_string());
+                        }
+                    }
+                }
+                Ty::Null
+            }
         }
     }
 
@@ -3023,6 +3093,7 @@ impl Ck {
                 );
                 return Ty::Struct(name.to_string(), vec![]);
             }
+            let mut inferred: Vec<Ty> = Vec::new();
             for (i, ((fname, fty), a)) in fields.iter().zip(args.iter()).enumerate() {
                 let at = self.expr(a).unwrap_or(Ty::Unknown);
                 if !unify(fty, &at) {
@@ -3038,6 +3109,17 @@ impl Ck {
                         ),
                     );
                 }
+                if matches!(fty, Ty::Unknown) {
+                    inferred.push(at);
+                }
+            }
+            let nparams = self.struct_type_params.get(name).copied().unwrap_or(0);
+            if nparams > 0 {
+                inferred.truncate(nparams);
+                while inferred.len() < nparams {
+                    inferred.push(Ty::Unknown);
+                }
+                return Ty::Struct(name.to_string(), inferred);
             }
             return Ty::Struct(name.to_string(), vec![]);
         }

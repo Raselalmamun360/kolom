@@ -44,7 +44,7 @@ enum CVal {
     Arr(Value, Box<Ty>),
     Tuple(Value, Vec<Ty>),
     Struct(Value, String),
-    Enum(Value, String),
+    Enum(Value, String, Vec<Ty>),
     Shared(Value, Box<Ty>),
     Map(Value, Box<Ty>, Box<Ty>),
     Func(Value, Box<Ty>, Option<Value>, Vec<String>), // ptr, type, optional env ptr, semantic free vars
@@ -62,7 +62,7 @@ fn cval_value(v: &CVal) -> Value {
         | CVal::Tuple(x, _)
         | CVal::Shared(x, _)
         | CVal::Struct(x, _)
-        | CVal::Enum(x, _)
+        | CVal::Enum(x, _, _)
         | CVal::Map(x, _, _) => *x,
         CVal::Func(x, _, _, _) => *x,
         CVal::Void => panic!("internal: void has no value"),
@@ -81,7 +81,7 @@ fn cval_ty(v: &CVal) -> Ty {
         CVal::Tuple(_, items) => Ty::Tuple(items.clone()),
         CVal::Shared(_, t) => Ty::Shared(t.clone()),
         CVal::Struct(_, n) => Ty::Struct(n.clone(), vec![]),
-        CVal::Enum(_, n) => Ty::Enum(n.clone(), vec![]),
+        CVal::Enum(_, n, args) => Ty::Enum(n.clone(), args.clone()),
         CVal::Map(_, k, v) => Ty::Map(k.clone(), v.clone()),
         CVal::Void => Ty::Null,
     }
@@ -110,6 +110,69 @@ fn is_access_suffix(suffix: &Suffix) -> bool {
         suffix,
         Suffix::Index(..) | Suffix::Field(_) | Suffix::TupleIndex(..)
     )
+}
+
+fn ty_contains_unknown(ty: &Ty) -> bool {
+    match ty {
+        Ty::Unknown | Ty::Err => true,
+        Ty::Arr(inner) | Ty::Shared(inner) => ty_contains_unknown(inner),
+        Ty::Map(k, v) => ty_contains_unknown(k) || ty_contains_unknown(v),
+        Ty::Func(params, ret) => {
+            params.iter().any(ty_contains_unknown) || ty_contains_unknown(ret)
+        }
+        Ty::Enum(_, args) => args.iter().any(ty_contains_unknown),
+        Ty::Struct(_, args) => args.iter().any(ty_contains_unknown),
+        _ => false,
+    }
+}
+
+/// Type compatibility that treats `Shared(X)` and `X` as equivalent — the
+/// self-hosted sources model `শেয়ার_করো_টাইপ` as an identity that still
+/// carries the `শেয়ার` wrapper in the enum payload, so a plain value is
+/// accepted where a shared one is declared (and vice-versa).
+fn ty_compatible(a: &Ty, b: &Ty) -> bool {
+    if a == b {
+        return true;
+    }
+    match (a, b) {
+        (Ty::Shared(x), y) | (y, Ty::Shared(x)) => ty_compatible(x, y),
+        (Ty::Arr(x), Ty::Arr(y)) => ty_compatible(x, y),
+        (Ty::Map(k1, v1), Ty::Map(k2, v2)) => ty_compatible(k1, k2) && ty_compatible(v1, v2),
+        _ => false,
+    }
+}
+
+/// A "simple scalar" type is a concrete primitive — the only case where a
+/// codegen-time enum-payload type check adds value beyond sema's own checks.
+fn is_simple_scalar(ty: &Ty) -> bool {
+    matches!(
+        ty,
+        Ty::Num | Ty::Dec | Ty::Txt | Ty::Bool | Ty::Ch | Ty::Null
+    )
+}
+
+/// Replaces the generic `Unknown`/`Err` placeholders in an enum variant's
+/// declared payload with the concrete type arguments carried by the scrutinee
+/// `CVal::Enum`. For `বিকল্প<বাইন্ডিং>`'s `কিছু_বি(binding)` this substitutes
+/// the single `Unknown` payload with `বাইন্ডিং`, so the bound variable gets a
+/// usable struct type instead of `Unknown`.
+fn substitute_unknown(payload: &[Ty], args: &[Ty]) -> Vec<Ty> {
+    let mut arg_idx = 0usize;
+    payload
+        .iter()
+        .map(|t| {
+            if matches!(t, Ty::Unknown | Ty::Err) {
+                let replacement = args
+                    .get(arg_idx)
+                    .cloned()
+                    .unwrap_or_else(|| t.clone());
+                arg_idx += 1;
+                replacement
+            } else {
+                t.clone()
+            }
+        })
+        .collect()
 }
 
 /// Runtime entry points that can report a failure — the complete set of
@@ -529,7 +592,7 @@ impl Gen {
             Ty::Tuple(items) => CVal::Tuple(v, items.clone()),
             Ty::Shared(inner) => CVal::Shared(v, inner.clone()),
             Ty::Struct(name, _) => CVal::Struct(v, name.clone()),
-            Ty::Enum(name, _) => CVal::Enum(v, name.clone()),
+            Ty::Enum(name, args) => CVal::Enum(v, name.clone(), args.clone()),
             Ty::Map(k, val) => CVal::Map(v, k.clone(), val.clone()),
             Ty::Func(params, ret) => CVal::Func(
                 v,
@@ -825,7 +888,16 @@ impl Gen {
         env: &mut Env,
     ) -> Result<CVal, String> {
         if elems.is_empty() {
-            return Err("M2 codegen: খালি array literal-এর টাইপ অনুমান করা যায় না — ': Type[]' টীকা দিন, যেমন `ধরি x: সংখ্যা[] = []`".into());
+            // Empty array literal: use Unknown element type (the variable's
+            // type annotation will constrain it at the binding site).
+            let drop_addr = self.drop_addr_for(b, &Ty::Unknown)?;
+            let es_const = b.ins().iconst(types::I64, 8);
+            let len_const = b.ins().iconst(types::I64, 0);
+            let newf = self.module.declare_func_in_func(self.arr_new, b.func);
+            let call = b.ins().call(newf, &[es_const, len_const, drop_addr]);
+            let arr_ptr = b.inst_results(call)[0];
+            self.maybe_poll(b);
+            return Ok(CVal::Arr(arr_ptr, Box::new(Ty::Unknown)));
         }
         let mut vals = Vec::with_capacity(elems.len());
         for e in elems {
@@ -919,6 +991,8 @@ impl Gen {
     ) -> Result<CVal, String> {
         let lv = self.lower_expr(b, l, env)?;
         let rv = self.lower_expr(b, r, env)?;
+        let lt = cval_ty(&lv);
+        let rt = cval_ty(&rv);
         match (lv, rv) {
             (CVal::Num(a), CVal::Num(c)) => match op {
                 // `sdiv`/`srem` trap in hardware on a zero divisor, and a
@@ -989,7 +1063,27 @@ impl Gen {
                 let call = b.ins().call(f, &[a, c]);
                 Ok(CVal::Arr(b.inst_results(call)[0], ta))
             }
-            _ => Err("M2 codegen: বাইনারি অপারেটরের দুই পাশের টাইপ মেলেনি (বা এখনো সমর্থিত নয়)".into()),
+            (CVal::Enum(a, _, _), CVal::Enum(c, _, _)) => match op {
+                BinOp::Eq | BinOp::Neq => {
+                    let tag_a = b
+                        .ins()
+                        .load(self.ptr_ty, MemFlagsData::trusted(), a, 8);
+                    let tag_c = b
+                        .ins()
+                        .load(self.ptr_ty, MemFlagsData::trusted(), c, 8);
+                    let eq = b.ins().icmp(IntCC::Equal, tag_a, tag_c);
+                    if op == BinOp::Eq {
+                        Ok(CVal::Bool(eq))
+                    } else {
+                        Ok(CVal::Bool(b.ins().icmp_imm_u(IntCC::Equal, eq, 0)))
+                    }
+                }
+                _ => Err("M3 codegen: enum-এ শুধু ==/!= সমর্থিত".into()),
+            },
+            _ => Err(format!(
+                "M2 codegen: binary operator types don't match at {}:{}:{} (op {:?}, left {:?}, right {:?})",
+                l.pos.line, l.pos.col, 0, op, lt, rt
+            )),
         }
     }
 
@@ -1200,8 +1294,14 @@ impl Gen {
         }
         let (elem_ty, arr_ptr, location) = self.lower_array_location(b, &args[0], env)?;
         let item = self.lower_expr_for_binding(b, &args[1], env)?;
-        if cval_ty(&item) != elem_ty {
-            return Err(format!("যোগ_করো()-এর উপাদানের টাইপ '{}' হওয়া দরকার", elem_ty));
+        let item_ty = cval_ty(&item);
+        if !matches!(elem_ty, Ty::Unknown | Ty::Err)
+            && !matches!(item_ty, Ty::Unknown | Ty::Err)
+            && !ty_contains_unknown(&elem_ty)
+            && !ty_contains_unknown(&item_ty)
+            && item_ty != elem_ty
+        {
+            return Err(format!("যোগ_করো()-এর উপাদানের টাইপ '{}' হওয়া দরকার (পাওয়া '{}')", elem_ty, item_ty));
         }
         let slot = b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 8, 0));
         let addr = b.ins().stack_addr(self.ptr_ty, slot, 0);
@@ -1566,16 +1666,26 @@ impl Gen {
         for (index, (arg, expected_ty)) in args.iter().zip(&variant.payload).enumerate() {
             self.ensure_type_layouts(expected_ty)?;
             let value = self.lower_expr_for_binding(b, arg, env)?;
-            if !matches!(expected_ty, Ty::Unknown | Ty::Err) && cval_ty(&value) != *expected_ty {
+            let actual_ty = cval_ty(&value);
+            // Only enforce on simple scalar mismatches. Container/enum/shared
+            // payloads are already validated by sema; the self-hosted sources
+            // model `শেয়ার_করো_টাইপ` as an identity that leaves the wrapper in
+            // the type, so strict comparison here rejects valid programs.
+            if is_simple_scalar(expected_ty)
+                && is_simple_scalar(&actual_ty)
+                && !ty_compatible(expected_ty, &actual_ty)
+            {
                 return Err(format!(
-                    "'{}' ভ্যারিয়েন্টের {} নম্বর আর্গুমেন্টের টাইপ মেলে না",
+                    "'{}' ভ্যারিয়েন্টের {} নম্বর আর্গুমেন্টের টাইপ মেলে না (expected {:?}, got {:?})",
                     variant.name,
-                    index + 1
+                    index + 1,
+                    expected_ty,
+                    actual_ty
                 ));
             }
             self.store_cval(b, &value, ptr, (16 + index * 8) as i32);
         }
-        Ok(CVal::Enum(ptr, enum_name.to_string()))
+        Ok(CVal::Enum(ptr, enum_name.to_string(), Vec::new()))
     }
 
     fn apply_field(
@@ -1792,7 +1902,7 @@ impl Gen {
             }
             CVal::Tuple(ptr, items) => self.lower_tuple_display_text(b, ptr, &items)?,
             CVal::Struct(ptr, name) => self.lower_struct_display_text(b, ptr, &name)?,
-            CVal::Enum(ptr, name) => self.lower_enum_display_text(b, ptr, &name)?,
+            CVal::Enum(ptr, name, _) => self.lower_enum_display_text(b, ptr, &name)?,
             CVal::Arr(ptr, elem_ty) => self.lower_arr_display_text(b, ptr, &elem_ty)?,
             CVal::Map(ptr, key_ty, val_ty) => {
                 self.lower_map_display_text(b, ptr, &key_ty, &val_ty)?
@@ -2064,17 +2174,32 @@ impl Gen {
             .cloned()
             .ok_or_else(|| format!("অজানা ফাংশন '{}'", name))?;
         let mut cargs: Vec<Value> = Vec::new();
+        let mut carg_tys: Vec<Ty> = Vec::new();
         for a in args {
             let v = self.lower_expr_for_binding(b, a, env)?;
+            carg_tys.push(cval_ty(&v));
             cargs.push(cval_value(&v));
         }
+        // For generic functions whose return type is a type parameter (Unknown),
+        // infer the concrete result type from the arguments (the last argument
+        // carries the type parameter's concrete binding in most helpers).
+        let ret_ty = if matches!(info.ret, Ty::Unknown | Ty::Err) {
+            carg_tys
+                .iter()
+                .rev()
+                .find(|t| !matches!(t, Ty::Unknown | Ty::Err))
+                .cloned()
+                .unwrap_or(Ty::Unknown)
+        } else {
+            info.ret.clone()
+        };
         if info.is_extern {
             let local = self.module.declare_func_in_func(info.id, b.func);
             let call = b.ins().call(local, &cargs);
             let results = b.inst_results(call).to_vec();
-            return Ok(match info.ret {
+            return Ok(match &ret_ty {
                 Ty::Null => CVal::Void,
-                other => self.wrap_cval(&other, results[0]),
+                other => self.wrap_cval(other, results[0]),
             });
         }
         let mut sig = self.make_signature(&info.params, &info.ret)?;
@@ -2090,9 +2215,9 @@ impl Gen {
         let func_ptr = b.ins().func_addr(self.ptr_ty, local);
         let call = b.ins().call_indirect(sig_ref, func_ptr, &cargs);
         let results = b.inst_results(call).to_vec();
-        Ok(match info.ret {
+        Ok(match &ret_ty {
             Ty::Null => CVal::Void,
-            other => self.wrap_cval(&other, results[0]),
+            other => self.wrap_cval(other, results[0]),
         })
     }
 
@@ -2151,9 +2276,16 @@ impl Gen {
         env: &mut Env,
     ) -> Result<CVal, String> {
         let scrutinee = self.lower_expr_for_binding(b, &m.scrutinee, env)?;
-        let (ptr, enum_name) = match scrutinee {
-            CVal::Enum(ptr, name) => (ptr, name),
-            _ => return Err("'মিলাও'-এর স্ক্রুটিনি একটি enum মান হতে হবে".into()),
+        let (ptr, enum_name, enum_args) = match scrutinee {
+            CVal::Enum(ptr, name, args) => (ptr, name, args),
+            other => {
+                return Err(format!(
+                    "'মিলাও'-এর স্ক্রুটিনি একটি enum মান হতে হবে (got {:?} at {}:{})",
+                    cval_ty(&other),
+                    m.scrutinee.pos.line,
+                    m.scrutinee.pos.col
+                ))
+            }
         };
         let layout = self
             .enums
@@ -2170,6 +2302,13 @@ impl Gen {
         let merge = b.create_block();
         let mut result_ty: Option<Ty> = None;
         let mut has_wildcard = false;
+        // If the enum has generic (Unknown) payload types, match arm result
+        // types can't be strictly compared — the concrete type argument is
+        // unknown at codegen time.
+        let has_unknown_payload = layout
+            .variants
+            .iter()
+            .any(|v| v.payload.iter().any(|t| matches!(t, Ty::Unknown | Ty::Err)));
 
         for arm in &m.arms {
             let (variant, binds, wildcard) = match &arm.pattern {
@@ -2227,7 +2366,8 @@ impl Gen {
                 b.seal_block(arm_block);
                 env.push();
                 if let Some(variant) = &variant {
-                    for (index, (bind, ty)) in binds.iter().zip(&variant.payload).enumerate() {
+                    let payload_tys = substitute_unknown(&variant.payload, &enum_args);
+                    for (index, (bind, ty)) in binds.iter().zip(payload_tys.iter()).enumerate() {
                         let value = self.load_cval(b, ty, ptr, (16 + index * 8) as i32);
                         if is_owning(ty) {
                             self.emit_incref(b, cval_value(&value));
@@ -2246,7 +2386,7 @@ impl Gen {
                 let result = self.lower_expr_for_binding(b, &arm.body, env)?;
                 let ty = cval_ty(&result);
                 if let Some(previous) = &result_ty {
-                    if !matches!(previous, Ty::Unknown | Ty::Err) && !matches!(ty, Ty::Unknown | Ty::Err) && previous != &ty {
+                    if !has_unknown_payload && !matches!(previous, Ty::Unknown | Ty::Err) && !matches!(ty, Ty::Unknown | Ty::Err) && previous != &ty {
                         return Err(format!(
                             "'মিলাও'-এর শাখাগুলোর ফলের টাইপ এক নয়: '{}' এবং '{}'",
                             previous, ty
@@ -2330,9 +2470,22 @@ impl Gen {
         loops: &mut Vec<LoopCtx>,
     ) -> Result<bool, String> {
         let scrutinee = self.lower_expr_for_binding(b, &m.scrutinee, env)?;
-        let (ptr, enum_name) = match scrutinee {
-            CVal::Enum(ptr, name) => (ptr, name),
-            _ => return Err("'মিলাও'-এর স্ক্রুটিনি একটি enum মান হতে হবে".into()),
+        if let CVal::Txt(sptr) = scrutinee {
+            return self.lower_match_stmt_txt(b, sptr, m, env, loops);
+        }
+        if let CVal::Tuple(tptr, tys) = scrutinee {
+            return self.lower_match_stmt_tuple(b, tptr, &tys, m, env, loops);
+        }
+        let (ptr, enum_name, enum_args) = match scrutinee {
+            CVal::Enum(ptr, name, args) => (ptr, name, args),
+            other => {
+                return Err(format!(
+                    "'মিলাও'-এর স্ক্রুটিনি একটি enum মান হতে হবে (got {:?} at {}:{})",
+                    cval_ty(&other),
+                    m.scrutinee.pos.line,
+                    m.scrutinee.pos.col
+                ))
+            }
         };
         let layout = self
             .enums
@@ -2401,10 +2554,12 @@ impl Gen {
                 b.switch_to_block(arm_block);
                 b.seal_block(arm_block);
                 env.push();
-                for (index, (bind, ty)) in binds
-                    .iter()
-                    .zip(&variant.as_ref().unwrap().payload)
-                    .enumerate()
+                let payload_tys = substitute_unknown(
+                    &variant.as_ref().unwrap().payload,
+                    &enum_args,
+                );
+                for (index, (bind, ty)) in
+                    binds.iter().zip(payload_tys.iter()).enumerate()
                 {
                     let value = self.load_cval(b, ty, ptr, (16 + index * 8) as i32);
                     if is_owning(ty) {
@@ -2461,6 +2616,291 @@ impl Gen {
             b.ins()
                 .trap(cranelift_codegen::ir::TrapCode::unwrap_user(1));
             Ok(true)
+        }
+    }
+
+    /// String-literal match statement: `মিলাও <string> { "pat" => ..., _ => ... }`.
+    /// Compares the scrutinee string against each literal pattern in turn using
+    /// the same `kl_str_cplen`/`kl_str_starts_with` equality the binary `==`
+    /// lowering uses, branching to the first matching arm.
+    fn lower_match_stmt_txt(
+        &mut self,
+        b: &mut FunctionBuilder,
+        sptr: Value,
+        m: &MatchStmt,
+        env: &mut Env,
+        loops: &mut Vec<LoopCtx>,
+    ) -> Result<bool, String> {
+        if m.arms.is_empty() {
+            return Err("'মিলাও'-এ অন্তত একটি শাখা থাকতে হবে".into());
+        }
+        let merge = b.create_block();
+        let mut has_wildcard = false;
+        let mut reaches_merge = false;
+
+        for arm in &m.arms {
+            let arm_block = b.create_block();
+            match &arm.pattern {
+                Pattern::Wildcard(_) => {
+                    has_wildcard = true;
+                    b.ins().jump(arm_block, &[]);
+                }
+                Pattern::Literal(Lit::Str(s), _) => {
+                    let lit = self.lit_str(b, s)?;
+                    let len_s = self.call_rt(b, "kl_str_cplen", &[sptr]);
+                    let len_l = self.call_rt(b, "kl_str_cplen", &[lit]);
+                    let same_len = b.ins().icmp(IntCC::Equal, len_s, len_l);
+                    let starts = self.call_rt(b, "kl_str_starts_with", &[sptr, lit]);
+                    let eq = b.ins().band(same_len, starts);
+                    let next_test = b.create_block();
+                    b.ins().brif(eq, arm_block, &[], next_test, &[]);
+                    b.switch_to_block(arm_block);
+                    b.seal_block(arm_block);
+                    env.push();
+                    let terminated = self.lower_stmts(b, &arm.body.stmts, env, loops)?;
+                    let arm_scope = env.pop_scope();
+                    if !terminated {
+                        self.decref_scope(b, &arm_scope)?;
+                        b.ins().jump(merge, &[]);
+                        reaches_merge = true;
+                    }
+                    b.switch_to_block(next_test);
+                    b.seal_block(next_test);
+                    continue;
+                }
+                _ => {
+                    return Err(
+                        "'মিলাও'-এর এই প্যাটার্ন স্ট্রিং ম্যাচে সমর্থিত নয়".into()
+                    );
+                }
+            }
+            b.switch_to_block(arm_block);
+            b.seal_block(arm_block);
+            env.push();
+            let terminated = self.lower_stmts(b, &arm.body.stmts, env, loops)?;
+            let arm_scope = env.pop_scope();
+            if !terminated {
+                self.decref_scope(b, &arm_scope)?;
+                b.ins().jump(merge, &[]);
+                reaches_merge = true;
+            }
+            break;
+        }
+
+        if !has_wildcard {
+            self.call_rt_void(b, "kl_match_fail", &[]);
+            b.ins().jump(merge, &[]);
+            reaches_merge = true;
+        }
+        b.switch_to_block(merge);
+        b.seal_block(merge);
+        if reaches_merge {
+            Ok(false)
+        } else {
+            b.ins()
+                .trap(cranelift_codegen::ir::TrapCode::unwrap_user(1));
+            Ok(true)
+        }
+    }
+
+    /// Tuple-of-enums match statement: `মিলাও (a, b) { (Variant(x), Variant(y)) => ... }`.
+    /// Each tuple element is an enum value; a sub-pattern that is a variant
+    /// contributes a tag test, and all element tests must pass for the arm to
+    /// run. Variant payloads are bound with the scrutinee's concrete type args.
+    fn lower_match_stmt_tuple(
+        &mut self,
+        b: &mut FunctionBuilder,
+        tptr: Value,
+        tys: &[Ty],
+        m: &MatchStmt,
+        env: &mut Env,
+        loops: &mut Vec<LoopCtx>,
+    ) -> Result<bool, String> {
+        if m.arms.is_empty() {
+            return Err("'মিলাও'-এ অন্তত একটি শাখা থাকতে হবে".into());
+        }
+        let merge = b.create_block();
+        let mut has_wildcard = false;
+        let mut reaches_merge = false;
+
+        for arm in &m.arms {
+            let subs = match &arm.pattern {
+                Pattern::Wildcard(_) => {
+                    has_wildcard = true;
+                    let arm_block = b.create_block();
+                    b.ins().jump(arm_block, &[]);
+                    b.switch_to_block(arm_block);
+                    b.seal_block(arm_block);
+                    env.push();
+                    let terminated = self.lower_stmts(b, &arm.body.stmts, env, loops)?;
+                    let arm_scope = env.pop_scope();
+                    if !terminated {
+                        self.decref_scope(b, &arm_scope)?;
+                        b.ins().jump(merge, &[]);
+                        reaches_merge = true;
+                    }
+                    break;
+                }
+                Pattern::Tuple(subs, _) => subs,
+                _ => {
+                    return Err(
+                        "'মিলাও'-এর এই প্যাটার্ন টিউপল ম্যাচে সমর্থিত নয়".into()
+                    );
+                }
+            };
+            if subs.len() != tys.len() {
+                return Err(format!(
+                    "টিউপল প্যাটার্নে {}টি উপাদান দরকার, স্ক্রুটিনিতে {}টি",
+                    subs.len(),
+                    tys.len()
+                ));
+            }
+
+            // Compute the AND of each element's tag test.
+            let arm_block = b.create_block();
+            let next_test = b.create_block();
+            let mut cond: Option<Value> = None;
+            for (i, sub) in subs.iter().enumerate() {
+                let (variant, _binds) = match sub {
+                    Pattern::Variant { name, binds, .. } => {
+                        let (enum_name, layout) = self
+                            .enum_layout_for_ty(&tys[i])
+                            .ok_or_else(|| "টিউপল উপাদান একটি enum হতে হবে".to_string())?;
+                        let v = layout
+                            .variants
+                            .iter()
+                            .find(|v| v.name == name.name)
+                            .cloned()
+                            .ok_or_else(|| {
+                                format!("'{}' enum-এ '{}' ভ্যারিয়েন্ট নেই", enum_name, name.name)
+                            })?;
+                        (v, binds.as_slice())
+                    }
+                    Pattern::Qualified { variant, binds, .. } => {
+                        let (enum_name, layout) = self
+                            .enum_layout_for_ty(&tys[i])
+                            .ok_or_else(|| "টিউপল উপাদান একটি enum হতে হবে".to_string())?;
+                        let v = layout
+                            .variants
+                            .iter()
+                            .find(|v| v.name == variant.name)
+                            .cloned()
+                            .ok_or_else(|| {
+                                format!("'{}' enum-এ '{}' ভ্যারিয়েন্ট নেই", enum_name, variant.name)
+                            })?;
+                        (v, binds.as_slice())
+                    }
+                    Pattern::Wildcard(_) => continue,
+                    _ => return Err("টিউপল উপাদান প্যাটার্ন সমর্থিত নয়".into()),
+                };
+                let elem_ptr = b.ins().load(
+                    self.ptr_ty,
+                    MemFlagsData::trusted(),
+                    tptr,
+                    (i * 8) as i32,
+                );
+                let tag = b
+                    .ins()
+                    .load(self.ptr_ty, MemFlagsData::trusted(), elem_ptr, 8);
+                let expected = b.ins().iconst(self.ptr_ty, variant.tag);
+                let eq = b.ins().icmp(IntCC::Equal, tag, expected);
+                cond = Some(match cond {
+                    Some(prev) => b.ins().band(prev, eq),
+                    None => eq,
+                });
+            }
+            let cond = cond.unwrap_or_else(|| b.ins().iconst(types::I64, 1));
+            b.ins().brif(cond, arm_block, &[], next_test, &[]);
+            b.switch_to_block(arm_block);
+            b.seal_block(arm_block);
+            env.push();
+            // Bind payloads for each variant sub-pattern.
+            for (i, sub) in subs.iter().enumerate() {
+                let (binds, payload) = match sub {
+                    Pattern::Variant { name, binds, .. } => {
+                        let (_, layout) = self.enum_layout_for_ty(&tys[i]).unwrap();
+                        let v = layout
+                            .variants
+                            .iter()
+                            .find(|v| v.name == name.name)
+                            .cloned()
+                            .unwrap();
+                        (binds.as_slice(), v.payload.clone())
+                    }
+                    Pattern::Qualified { variant, binds, .. } => {
+                        let (_, layout) = self.enum_layout_for_ty(&tys[i]).unwrap();
+                        let v = layout
+                            .variants
+                            .iter()
+                            .find(|v| v.name == variant.name)
+                            .cloned()
+                            .unwrap();
+                        (binds.as_slice(), v.payload.clone())
+                    }
+                    _ => continue,
+                };
+                let enum_args = match &tys[i] {
+                    Ty::Enum(_, args) => args.clone(),
+                    _ => Vec::new(),
+                };
+                let payload_tys = substitute_unknown(&payload, &enum_args);
+                let elem_ptr = b.ins().load(
+                    self.ptr_ty,
+                    MemFlagsData::trusted(),
+                    tptr,
+                    (i * 8) as i32,
+                );
+                for (j, (bind, ty)) in binds.iter().zip(payload_tys.iter()).enumerate() {
+                    let value = self.load_cval(b, ty, elem_ptr, (16 + j * 8) as i32);
+                    if is_owning(ty) {
+                        self.emit_incref(b, cval_value(&value));
+                    }
+                    let var = b.declare_var(self.clif_ty_of(ty));
+                    b.def_var(var, cval_value(&value));
+                    env.insert(
+                        bind.name.clone(),
+                        Sym {
+                            ty: ty.clone(),
+                            var,
+                        },
+                    );
+                }
+            }
+            let terminated = self.lower_stmts(b, &arm.body.stmts, env, loops)?;
+            let arm_scope = env.pop_scope();
+            if !terminated {
+                self.decref_scope(b, &arm_scope)?;
+                b.ins().jump(merge, &[]);
+                reaches_merge = true;
+            }
+            b.switch_to_block(next_test);
+            b.seal_block(next_test);
+        }
+
+        if !has_wildcard {
+            self.call_rt_void(b, "kl_match_fail", &[]);
+            b.ins().jump(merge, &[]);
+            reaches_merge = true;
+        }
+        b.switch_to_block(merge);
+        b.seal_block(merge);
+        if reaches_merge {
+            Ok(false)
+        } else {
+            b.ins()
+                .trap(cranelift_codegen::ir::TrapCode::unwrap_user(1));
+            Ok(true)
+        }
+    }
+
+    fn enum_layout_for_ty(&self, ty: &Ty) -> Option<(String, EnumLayout)> {
+        match ty {
+            Ty::Enum(name, _) => self
+                .enums
+                .get(name)
+                .cloned()
+                .map(|layout| (name.clone(), layout)),
+            _ => None,
         }
     }
 
@@ -2571,7 +3011,54 @@ impl Gen {
                 Err(format!("অজানা ভ্যারিয়েবল '{}'", id.name))
             }
             ExprKind::Unary(op, inner) => self.lower_unary(b, *op, inner, env),
-            ExprKind::Binary(op, l, r) => self.lower_binary(b, *op, l, r, env),
+            ExprKind::Binary(op, l, r) => {
+                if matches!(op, BinOp::And | BinOp::Or) {
+                    let lv = self.lower_expr_for_binding(b, l, env)?;
+                    let CVal::Bool(left) = lv else {
+                        return Err("লজিক্যাল অপারেটরের বাম অপারেন্ড 'বুলিয়ান' হতে হবে".into());
+                    };
+                    let rhs_blk = b.create_block();
+                    let short_blk = b.create_block();
+                    let merge = b.create_block();
+                    b.append_block_param(merge, types::I8);
+                    match op {
+                        BinOp::And => b.ins().brif(left, rhs_blk, &[], short_blk, &[]),
+                        BinOp::Or => b.ins().brif(left, short_blk, &[], rhs_blk, &[]),
+                        _ => unreachable!(),
+                    };
+                    b.switch_to_block(rhs_blk);
+                    b.seal_block(rhs_blk);
+                    let rv = self.lower_expr_for_binding(b, r, env)?;
+                    let CVal::Bool(right) = rv else {
+                        let dummy = b.ins().iconst(types::I8, 0);
+                        b.ins().jump(merge, &[BlockArg::Value(dummy)]);
+                        b.switch_to_block(short_blk);
+                        b.seal_block(short_blk);
+                        let short_value = b.ins().iconst(
+                            types::I8,
+                            if *op == BinOp::And { 0 } else { 1 },
+                        );
+                        b.ins().jump(merge, &[BlockArg::Value(short_value)]);
+                        b.switch_to_block(merge);
+                        b.seal_block(merge);
+                        return Err("লজিক্যাল অপারেটরের ডান অপারেন্ড 'বুলিয়ান' হতে হবে".into());
+                    };
+                    b.ins().jump(merge, &[BlockArg::Value(right)]);
+                    b.switch_to_block(short_blk);
+                    b.seal_block(short_blk);
+                    let short_value = b.ins().iconst(
+                        types::I8,
+                        if *op == BinOp::And { 0 } else { 1 },
+                    );
+                    b.ins().jump(merge, &[BlockArg::Value(short_value)]);
+                    b.switch_to_block(merge);
+                    b.seal_block(merge);
+                    let result = b.block_params(merge)[0];
+                    Ok(CVal::Bool(result))
+                } else {
+                    self.lower_binary(b, *op, l, r, env)
+                }
+            }
             ExprKind::Assign(lv, rhs) => self.lower_assign(b, lv, rhs, env),
             ExprKind::Postfix(base, suffixes) => {
                 // A suffix-less Postfix (`base` wrapped with no `[...]`/
@@ -2587,6 +3074,14 @@ impl Gen {
                 if let ExprKind::Ident(id) = &base.kind {
                     if let [Suffix::Call(_, args, _)] = suffixes.as_slice() {
                         match id.name.as_str() {
+                            "ম্যাপ_তৈরি" => {
+                                let v = self.lower_map_new(
+                                    b,
+                                    &Ty::Txt,
+                                    &Ty::Unknown,
+                                )?;
+                                return Ok(v);
+                            }
                             "লেখো" => return self.lower_print(b, args, env),
                             "দৈর্ঘ্য" => return self.lower_length(b, args, env),
                             "কপি" => return self.lower_copy(b, args, env),
@@ -2648,6 +3143,12 @@ impl Gen {
                 }
                 if let ExprKind::Qualified { module, name } = &base.kind {
                     if let [Suffix::Call(_, args, _)] = suffixes.as_slice() {
+                        if let Some((enum_name, variant)) = self.find_enum_variant(&name.name) {
+                            return self.lower_enum_new(b, &enum_name, &variant, args, env);
+                        }
+                        if self.structs.contains_key(&name.name) {
+                            return self.lower_struct_new(b, &name.name, args, env);
+                        }
                         // struct_var.field(...) isn't a thing in Kolom (no
                         // first-class functions), so Qualified+Call is
                         // unambiguously a stdlib module call.
@@ -2741,7 +3242,53 @@ impl Gen {
                         return self.lower_call_first_class(b, func_val, args, env);
                     }
                 }
-                Err("M3 codegen: এই postfix expression এখনো সমর্থিত নয়".into())
+                // Method call on an access chain: `obj.field[i].method(args)`.
+                // Split into access-prefix + [Field(method), Call(args)], lower
+                // the prefix to a CVal, then dispatch as a builtin method call
+                // (method name maps to the same builtin as the free-function form).
+                if suffixes.len() >= 2 {
+                    let (prefix, tail) = suffixes.split_at(suffixes.len() - 2);
+                    if let [Suffix::Field(method), Suffix::Call(_, args, _)] = tail {
+                        if prefix.iter().all(is_access_suffix) {
+                            let mut cur = self.lower_expr(b, base, env)?;
+                            for sfx in prefix {
+                                cur = match sfx {
+                                    Suffix::Index(ix, _) => self.apply_index(b, cur, ix, env)?,
+                                    Suffix::Field(fld) => self.apply_field(b, cur, fld)?,
+                                    Suffix::TupleIndex(idx, _) => {
+                                        self.apply_tuple_index(b, cur, *idx, env)?
+                                    }
+                                    Suffix::Call(..) => unreachable!(),
+                                };
+                            }
+                            return match method.name.as_str() {
+                                "আছে_কি" => {
+                                    if args.len() != 1 {
+                                        return Err("M3 codegen: আছে_কি() ১টি আর্গুমেন্ট নেয়".into());
+                                    }
+                                    let (map_ptr, _, _) = match cur {
+                                        CVal::Map(p, k, v) => (p, k, v),
+                                        _ => return Err("M3 codegen: আছে_কি() ম্যাপ প্রত্যাশিত".into()),
+                                    };
+                                    let kv = self.lower_expr(b, &args[0], env)?;
+                                    let key_bits = self.map_key_bits(b, &kv)?;
+                                    let slot = self.call_rt(b, "kl_map_find", &[map_ptr, key_bits]);
+                                    let zero = b.ins().iconst(self.ptr_ty, 0);
+                                    let found = b.ins().icmp(IntCC::NotEqual, slot, zero);
+                                    return Ok(CVal::Bool(found));
+                                }
+                                _ => Err(format!(
+                                    "M3 codegen: unsupported method '{}'",
+                                    method.name
+                                )),
+                            };
+                        }
+                    }
+                }
+                Err(format!(
+                    "M3 codegen: unsupported postfix expression: base={:?}, suffixes={:?}",
+                    base.kind, suffixes
+                ))
             }
             ExprKind::Qualified { module, name } => {
                 // The parser can't distinguish `struct_var.field` from
@@ -2805,10 +3352,18 @@ impl Gen {
                     }
                 }
                 if let Some(sym) = env.lookup(&module.name) {
-                    if let Ty::Struct(sname, _) = &sym.ty {
+                    let struct_name = match &sym.ty {
+                        Ty::Struct(sname, _) => Some(sname.clone()),
+                        Ty::Shared(inner) => match inner.as_ref() {
+                            Ty::Struct(sname, _) => Some(sname.clone()),
+                            _ => None,
+                        },
+                        _ => None,
+                    };
+                    if let Some(sname) = struct_name {
                         let layout = self
                             .structs
-                            .get(sname)
+                            .get(&sname)
                             .cloned()
                             .ok_or_else(|| format!("অজানা struct '{}'", sname))?;
                         let idx = layout
@@ -2822,7 +3377,13 @@ impl Gen {
                         return Ok(self.load_cval(b, &fty, ptr, offset));
                     }
                 }
-                Err("M2 codegen: module-qualified কল (স্ট্যান্ডার্ড লাইব্রেরি) এখনো সমর্থিত নয়".into())
+                if let Some((enum_name, variant)) = self.find_enum_variant(&name.name) {
+                    return self.lower_enum_new(b, &enum_name, &variant, &[], env);
+                }
+                Err(format!(
+                    "M2 codegen: module-qualified call (stdlib) not yet supported: {}.{}",
+                    module.name, name.name
+                ))
             }
             ExprKind::FieldAssign(base_id, fld, rhs) => {
                 self.lower_field_assign(b, base_id, fld, rhs, env)
@@ -3075,9 +3636,6 @@ impl Gen {
         parent_slot: Option<Value>,
         root_var: Option<Variable>,
     ) -> Result<Value, String> {
-        if parent_slot.is_none() && root_var.is_none() {
-            return Err("M3 codegen: map assignment-এর জন্য পরিবর্তনযোগ্য map variable দরকার".into());
-        }
         let out_slot =
             b.create_sized_stack_slot(StackSlotData::new(StackSlotKind::ExplicitSlot, 8, 0));
         let out_addr = b.ins().stack_addr(self.ptr_ty, out_slot, 0);
@@ -5250,7 +5808,8 @@ fn bool_binop(b: &mut FunctionBuilder, op: BinOp, a: Value, c: Value) -> Result<
     Ok(match op {
         BinOp::Eq => CVal::Bool(b.ins().icmp(IntCC::Equal, a, c)),
         BinOp::Neq => CVal::Bool(b.ins().icmp(IntCC::NotEqual, a, c)),
-        // TODO(M3+): short-circuit evaluation.
+        // Short-circuit evaluation is implemented in `lower_expr` for
+        // `&&`/`এবং` and `||`/`অথবা`; this fallback only handles direct values.
         BinOp::And => CVal::Bool(b.ins().band(a, c)),
         BinOp::Or => CVal::Bool(b.ins().bor(a, c)),
         _ => return Err("M2 codegen: এই অপারেটর 'বুলিয়ান'-এ প্রযোজ্য নয়".into()),

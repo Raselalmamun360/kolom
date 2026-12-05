@@ -537,7 +537,47 @@ impl<'o> Interp<'o> {
                 }
             }
             Stmt::Display(_) => Ok(CF::Normal),
-            Stmt::Match(_) => Ok(CF::Normal), // TODO: implement match statement
+            Stmt::Match(m) => {
+                let scrutinee = self.eval(&m.scrutinee)?;
+                let enum_value = match &scrutinee {
+                    Value::Enum(e) => Some(e.borrow().clone()),
+                    _ => None,
+                };
+                for arm in &m.arms {
+                    let matched = match &arm.pattern {
+                        Pattern::Wildcard(_) => true,
+                        Pattern::Variant { name, binds, .. }
+                        | Pattern::Qualified { variant: name, binds, .. } => {
+                            if let Some((tag, payload)) = &enum_value {
+                                if &name.name == tag {
+                                    self.scopes.push(Scope::new());
+                                    for (bind, value) in binds.iter().zip(payload.iter()) {
+                                        self.define(&bind.name, value.clone(), false, bind.pos)?;
+                                    }
+                                    let result = self.exec_block(&arm.body);
+                                    self.scopes.pop();
+                                    return result;
+                                }
+                            }
+                            false
+                        }
+                        Pattern::Literal(lit, _) => self.value_matches_literal(&scrutinee, lit),
+                        Pattern::Tuple(_, _) => false,
+                    };
+                    if matched {
+                        let saved = self.scopes.len();
+                        let result = self.exec_block(&arm.body);
+                        self.scopes.truncate(saved);
+                        return result;
+                    }
+                }
+                let msg = if let Some((tag, _)) = enum_value {
+                    format!("'{}' ভ্যারিয়েন্টের জন্য কোনো শাখা মেলেনি", tag)
+                } else {
+                    "'মিলাও'-এর জন্য কোনো শাখা মেলেনি".to_string()
+                };
+                Err(err(m.pos, msg))
+            }
         }
     }
 
@@ -2887,7 +2927,10 @@ impl<'o> Interp<'o> {
                 Ok(Value::Null)
             }
 
-            _ => Err(err(pos, format!("Extern function '{}' not implemented in interpreter", name))),
+            _ => Err(err(pos, format!(
+                "'{}' একটি 'এক্সটার্ন' ফাংশন — শুধু নেটিভ কম্পাইলে (কলম বিল্ড) কল করা যায়, ইন্টারপ্রেটারে নয়",
+                name
+            ))),
         }
     }
 
