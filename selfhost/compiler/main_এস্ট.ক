@@ -8,6 +8,29 @@
 ইম্পোর্ট ফাইল
 ইম্পোর্ট সিস্টেম
 
+ফাংশন হেক্স_অঙ্ক(সংখ্যা v) -> অক্ষর {
+    যদি (v < ১০) {
+        রিটার্ন অক্ষরে(v + কোডে('0'))
+    }
+    রিটার্ন অক্ষরে(v - ১০ + কোডে('a'))
+}
+
+// ষোলো-ভিত্তিক — reference `stable_escape` uses `\u{...}` with hex, not
+// decimal. The 72 golden fixtures never contained a C0 char literal, so the
+// selfhost source corpus exposed this (docs/v2-selfhost-todo.md P0.2).
+ফাংশন হেক্সে(সংখ্যা n) -> লেখা {
+    যদি (n == ০) {
+        রিটার্ন "0"
+    }
+    ধরি s = ""
+    ধরি v = n
+    যতক্ষণ (v > ০) {
+        s = লেখায়(হেক্স_অঙ্ক(v % ১৬)) + s
+        v = v / ১৬
+    }
+    রিটার্ন s
+}
+
 ফাংশন এস্কেপ(লেখা s) -> লেখা {
     ধরি out = ""
     ধরি i = ০

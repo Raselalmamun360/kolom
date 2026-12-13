@@ -410,6 +410,7 @@ fn selfhost_ast_matches_rust_on_m4_regressions() {
         "48_compound_assign",
         "53_generics",
         "71_block_expr",
+        "73_unit_literal",
     ] {
         assert_selfhost_ast_matches_rust(
             &kolom,

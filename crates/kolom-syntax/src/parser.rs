@@ -1919,6 +1919,56 @@ mod top_level_recovery_tests {
     /// A malformed generic type followed by a top-level `ধরি` must report the
     /// syntax error and still recover far enough to parse the later `অ্যাপ`.
     #[test]
+    fn faka_in_expression_position_is_the_unit_literal() {
+        let source = "ফাংশন নীরব() -> ফাঁকা {\n    রিটার্ন ফাঁকা\n}\nঅ্যাপ {\n    ধরি একক = ফাঁকা\n}\n";
+        let (tokens, lex_errors) = kolom_lexer::lex(source);
+        assert!(
+            lex_errors.is_empty(),
+            "unexpected lex errors: {lex_errors:?}"
+        );
+        let (program, diags) = parse(tokens);
+        assert!(
+            diags.is_empty(),
+            "`রিটার্ন ফাঁকা` must parse as a value, not a type name: {diags:?}"
+        );
+
+        use crate::ast::{ExprKind, Lit, Stmt};
+        let ret = match program.funcs[0].body.stmts.as_slice() {
+            [Stmt::Return(r)] => r.value.as_ref().expect("return has a value"),
+            other => panic!("expected a single return, got {other:?}"),
+        };
+        assert!(
+            matches!(ret.kind, ExprKind::Lit(Lit::Null)),
+            "return value must be the unit literal, got {:?}",
+            ret.kind
+        );
+        let binding = program.app.expect("app");
+        let init = match binding.body.stmts.as_slice() {
+            [Stmt::Var(v)] => &v.init,
+            other => panic!("expected a single let, got {other:?}"),
+        };
+        assert!(
+            matches!(init.kind, ExprKind::Lit(Lit::Null)),
+            "assigned value must be the unit literal, got {:?}",
+            init.kind
+        );
+    }
+
+    #[test]
+    fn other_primitive_type_names_are_still_not_values() {
+        let source = "অ্যাপ {\n    লেখো(সংখ্যা)\n}\n";
+        let (tokens, lex_errors) = kolom_lexer::lex(source);
+        assert!(lex_errors.is_empty(), "unexpected lex errors: {lex_errors:?}");
+        let (_program, diags) = parse(tokens);
+        assert!(
+            diags
+                .iter()
+                .any(|d| d.message.contains("টাইপের নাম")),
+            "bare `সংখ্যা` must still be rejected in expression position: {diags:?}"
+        );
+    }
+
+    #[test]
     fn desync_before_a_top_level_dhori_still_terminates() {
         let source = "ফাংশন f(এস্ট.প্রোগ্রাম<লেখা prog) -> লেখা {\n    ধরি s = \"\"\n    রিটার্ন s\n}\nধরি orphan = ১\nঅ্যাপ {\n}\n";
         let (tokens, lex_errors) = kolom_lexer::lex(source);

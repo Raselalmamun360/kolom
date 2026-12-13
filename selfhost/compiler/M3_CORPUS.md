@@ -8,7 +8,7 @@ directory: the Rust fixtures remain the language oracle.
 
 | Parser area | Fixtures |
 |---|---|
-| Basic declarations and expressions | `01_hello`, `02_variables`, `03_functions`, `05_strings`, `07_arrays`, `08_const_float`, `38_mixed_arithmetic` |
+| Basic declarations and expressions | `01_hello`, `02_variables`, `03_functions`, `05_strings`, `07_arrays`, `08_const_float`, `38_mixed_arithmetic`, `73_unit_literal` (`রিটার্ন ফাঁকা` and `ফাঁকা` as a value) |
 | Control flow and statement context | `04_control_flow`, `19_ok_for_each`, `20_ok_joth`, `36_continue`, `48_compound_assign` |
 | Types, structs, maps, and modules | `28_user_module`, `29_map_type`, `30_struct_type`, `32_nested_struct`, `33_struct_fn`, `34_module_struct`, `39_struct_containers`, `53_generics`, `59_enum_in_struct`, `62_generic_payload_field` |
 | Try/catch and extern | `31_try_catch`, `35_try_nested`, `54_extern_ffi` |

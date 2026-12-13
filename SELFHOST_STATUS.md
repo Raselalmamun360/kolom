@@ -88,6 +88,7 @@ first-class-function/closure patterns.
 | File | Meaning | Freshness |
 |---|---|---|
 | `SELFHOST_STATUS.md` | This canonical status | current |
+| `docs/v2-selfhost-todo.md` | Dependency-ordered checklist to v2.0 self-host | current |
 | `docs/self-hosting-plan.md` | Frontend-port plan, M1–M8 acceptance criteria | plan + current checklist |
 | `selfhost/compiler/README.md` | Module layout, usage, current module status | current |
 | `selfhost/M6_ANALYSIS.md` | M6 acceptance details and bridge limits | 2026-12-05 |
@@ -100,6 +101,11 @@ first-class-function/closure patterns.
 
 ## Next work, in order
 
+Detailed, dependency-ordered checklist: [`docs/v2-selfhost-todo.md`](docs/v2-selfhost-todo.md).
+
+0. **Self-parse gate**: fix the `ফাঁকা` unit literal in the self-hosted parser, add the
+   compiler's own `.ক` sources to the lex/AST corpus, make self-hosted sema clean on its own
+   module graph, and remove the native-vs-interpreted driver divergence. This blocks Stage 1.
 1. **Broaden self-hosted sema**: add stdlib signatures (map/string/array methods), then
    drive `*_err_*` fixtures to line/column parity. Fix the `29_map_type` /
    `30_struct_type` false positives first.
