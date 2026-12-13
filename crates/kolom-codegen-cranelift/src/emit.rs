@@ -3515,6 +3515,109 @@ impl Gen {
         Ok(rv)
     }
 
+    /// Resolves an access chain (`a.b[0].c` …) to its value plus the address
+    /// of the slot holding that value's pointer, when addressable — needed so
+    /// a map/array stored through the chain can be written back after a
+    /// growth `realloc` moves it (see `lower_map_set_slot`/`lower_push`).
+    fn access_chain_slot(
+        &mut self,
+        b: &mut FunctionBuilder,
+        target: &Expr,
+        env: &mut Env,
+    ) -> Result<(CVal, Option<Value>), String> {
+        let (base, suffixes) = match &target.kind {
+            ExprKind::Qualified { module, name } => (
+                Expr {
+                    kind: ExprKind::Ident(module.clone()),
+                    pos: target.pos,
+                },
+                vec![Suffix::Field(name.clone())],
+            ),
+            ExprKind::Postfix(base, suffixes) => ((**base).clone(), suffixes.clone()),
+            _ => return Ok((self.lower_expr(b, target, env)?, None)),
+        };
+        if suffixes.is_empty() || !suffixes.iter().all(is_access_suffix) {
+            return Ok((self.lower_expr(b, target, env)?, None));
+        }
+        let mut current = self.lower_expr(b, &base, env)?;
+        let mut slot_of_current = None;
+        for suffix in &suffixes {
+            let (slot, ty) = match (suffix, current.clone()) {
+                (Suffix::Field(field), CVal::Struct(ptr, name)) => {
+                    let layout = self
+                        .structs
+                        .get(&name)
+                        .cloned()
+                        .ok_or_else(|| format!("অজানা struct '{}'", name))?;
+                    let field_index = layout
+                        .fields
+                        .iter()
+                        .position(|(field_name, _)| field_name == &field.name)
+                        .ok_or_else(|| format!("'{}'-এ '{}' ফিল্ড নেই", name, field.name))?;
+                    let offset = b.ins().iconst(self.ptr_ty, (8 + field_index * 8) as i64);
+                    (
+                        b.ins().iadd(ptr, offset),
+                        layout.fields[field_index].1.clone(),
+                    )
+                }
+                (Suffix::Index(ix, _), CVal::Arr(ptr, elem_ty)) => {
+                    let ix = self.lower_expr_num(b, ix, env)?;
+                    let get = self.module.declare_func_in_func(self.arr_get_ptr, b.func);
+                    let call = b.ins().call(get, &[ptr, ix]);
+                    let slot = b.inst_results(call)[0];
+                    self.maybe_poll(b);
+                    (slot, *elem_ty)
+                }
+                (Suffix::Index(ix, _), CVal::Map(ptr, _key_ty, val_ty)) => {
+                    let key = self.lower_expr(b, ix, env)?;
+                    let key_bits = self.map_key_bits(b, &key)?;
+                    let slot = self.lower_map_find_slot(b, ptr, key_bits)?;
+                    (slot, *val_ty)
+                }
+                (Suffix::TupleIndex(tuple_index, _), CVal::Tuple(ptr, items)) => {
+                    let ty = items
+                        .get(*tuple_index as usize)
+                        .ok_or_else(|| format!("টাপল ইন্ডেক্স {} বাইরে", tuple_index))?
+                        .clone();
+                    let offset = b
+                        .ins()
+                        .iconst(self.ptr_ty, (8 + *tuple_index as usize * 8) as i64);
+                    (b.ins().iadd(ptr, offset), ty)
+                }
+                (Suffix::TupleIndex(tuple_index, _), CVal::Struct(ptr, name)) => {
+                    let layout = self
+                        .structs
+                        .get(&name)
+                        .cloned()
+                        .ok_or_else(|| format!("অজানা struct '{}'", name))?;
+                    let ty = layout
+                        .fields
+                        .get(*tuple_index as usize)
+                        .ok_or_else(|| format!("টাপল ইন্ডেক্স {} বাইরে", tuple_index))?
+                        .1
+                        .clone();
+                    let offset = b
+                        .ins()
+                        .iconst(self.ptr_ty, (8 + *tuple_index as usize * 8) as i64);
+                    (b.ins().iadd(ptr, offset), ty)
+                }
+                (Suffix::Field(_), _) => {
+                    return Err("M2 codegen: '.' শুধু struct-এ ব্যবহার করা যায়".into())
+                }
+                (Suffix::Index(..), _) => {
+                    return Err("M2 codegen: '[]' শুধু array বা ম্যাপে ব্যবহার করা যায়".into())
+                }
+                (Suffix::TupleIndex(..), _) => {
+                    return Err("M2 codegen: tuple index শুধু tuple-এ ব্যবহার করা যায়".into())
+                }
+                (Suffix::Call(..), _) => unreachable!("filtered out by is_access_suffix"),
+            };
+            current = self.load_cval(b, &ty, slot, 0);
+            slot_of_current = Some(slot);
+        }
+        Ok((current, slot_of_current))
+    }
+
     fn lower_postfix_assign(
         &mut self,
         b: &mut FunctionBuilder,
@@ -3528,12 +3631,11 @@ impl Gen {
         }
 
         let rv = self.lower_expr_for_binding(b, rhs, env)?;
-        let mut cur = self.lower_expr(b, base, env)?;
+        let (mut cur, mut current_slot) = self.access_chain_slot(b, base, env)?;
         let root_map_var = match (&base.kind, &cur) {
             (ExprKind::Ident(id), CVal::Map(..)) => env.lookup(&id.name).map(|sym| sym.var),
             _ => None,
         };
-        let mut current_slot = None;
 
         for (index, suffix) in suffixes.iter().enumerate() {
             let is_last = index + 1 == suffixes.len();
@@ -5027,7 +5129,7 @@ impl Gen {
                 // and that failure belongs to the `চেষ্টা` block still open
                 // around it.
                 let ret = match &r.value {
-                    Some(e) => match self.lower_expr(b, e, env)? {
+                    Some(e) => match self.lower_expr_for_binding(b, e, env)? {
                         CVal::Void => None,
                         v => Some(cval_value(&v)),
                     },
