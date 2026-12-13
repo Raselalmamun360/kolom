@@ -1,5 +1,7 @@
 # M6/M7 Status Check
 
+> **Historical snapshot.** The M7 half of this file predates the completed native-codegen work. For current verified status, see [`../SELFHOST_STATUS.md`](../SELFHOST_STATUS.md).
+
 ## Current Implementation Status
 
 ### M6: Kolom Frontend + Rust Backend Bridge — Acceptance Met (Narrow Slice)

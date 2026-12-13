@@ -1,9 +1,11 @@
 # Self-Hosting Analysis Report
 
+> **Historical snapshot.** This is the pre-M5 analysis of the self-hosted frontend. For the current verified state, see [`../SELFHOST_STATUS.md`](../SELFHOST_STATUS.md).
+
 ## Overview
 Comprehensive analysis of self-host compiler files for future-proofing the Kolom interpreter and compiler.
 
-**Status**: ✅ All HIGH and MEDIUM priority issues resolved. Self-hosting is future-proof and ready for M5.
+**Status**: Pre-M5 analysis. The frontend has since reached M5 (self-hosted semantic analyzer) with narrow M6 native acceptance; see [`../SELFHOST_STATUS.md`](../SELFHOST_STATUS.md).
 
 ## File Inventory
 ```

@@ -1,5 +1,7 @@
 # M7 Self-Compilation Completion Status
 
+> **Historical snapshot.** This records the native-codegen track (M7–M9) as of its original date. For the current verified state of self-hosting, see [`SELFHOST_STATUS.md`](SELFHOST_STATUS.md).
+
 ## 🎯 M7 Goal
 The Kolom compiler (written in Kolom) compiles its own source code using the Rust compiler (Stage 0), producing a working native binary.
 

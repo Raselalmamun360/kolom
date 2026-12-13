@@ -1,5 +1,7 @@
 # M8 Self-Compilation Progress Status
 
+> **Historical snapshot.** This records the native-codegen track (M7–M9) as of its original date. For the current verified state of self-hosting, see [`SELFHOST_STATUS.md`](SELFHOST_STATUS.md).
+
 ## 📋 M8 Objectives
 Complete first-class function codegen with closure support, implement generic type codegen, and enable generic enum codegen.
 

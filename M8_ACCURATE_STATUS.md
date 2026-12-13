@@ -1,5 +1,7 @@
 # M8 Actual Completion Status
 
+> **Historical snapshot.** This records the native-codegen track (M7–M9) as of its original date. For the current verified state of self-hosting, see [`SELFHOST_STATUS.md`](SELFHOST_STATUS.md).
+
 ## 📊 Current Build Status
 - **cargo build --release**: ✅ **SUCCESS**
 - **Self-compilation**: ✅ **WORKS**

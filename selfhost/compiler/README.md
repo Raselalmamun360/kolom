@@ -85,7 +85,10 @@ timeout 10s cargo run --bin kolom -- run test_lvalue.ক
 - **M2 (Parser)**: ✅ Complete
 - **M3 (AST)**: ✅ Complete
 - **M4 (AST parity)**: ✅ Complete
-- **M5 (Semantic Analyzer)**: 🟡 Import, sibling-module, math-stdlib, and extern slices are tested; full diagnostic parity is pending
+- **M5 (Semantic Analyzer)**: ✅ Complete for the tested slices (imports, sibling modules, math stdlib, extern calls); full diagnostic parity and full stdlib signatures remain pending
+- **M6 (Native bridge)**: 🟡 Narrow acceptance — the self-hosted frontend feeds `kl_codegen_compile_ast` and builds a runnable native binary (`build_standalone` test); full feature coverage is not claimed
+
+The `M7`–`M9` files at the repository root are a **separate native-codegen/self-compilation track**, not the M1–M6 frontend port. See [`../../SELFHOST_STATUS.md`](../../SELFHOST_STATUS.md) for the canonical, date-stamped status of both tracks.
 
 ## Known Limitations
 
