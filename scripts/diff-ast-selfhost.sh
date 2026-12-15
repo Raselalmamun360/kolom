@@ -7,10 +7,18 @@
 
 set -u
 
-KOLOM="${1:?usage: $0 <kolom-exe> [golden-dir]}"
+KOLOM="${1:?usage: $0 <kolom-exe> [--self | <corpus-dir>]}"
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-GOLDEN="${2:-$ROOT/crates/kolom-cli/tests/golden}"
-SELFHOST_MAIN="$ROOT/selfhost/compiler/main_এস্ট.ক"
+SELFHOST_DIR="$ROOT/selfhost/compiler"
+SELFHOST_MAIN="$SELFHOST_DIR/main_এস্ট.ক"
+
+mode="golden"
+GOLDEN="$ROOT/crates/kolom-cli/tests/golden"
+if [ "${2:-}" = "--self" ]; then
+    mode="self"
+elif [ -n "${2:-}" ]; then
+    GOLDEN="$2"
+fi
 
 if [ ! -x "$KOLOM" ] && ! command -v "$KOLOM" >/dev/null 2>&1; then
     echo "ত্রুটি: '$KOLOM' চালানো যায় না" >&2
@@ -30,12 +38,21 @@ run_limited() {
     fi
 }
 
+if [ "$mode" = "self" ]; then
+    files=("$SELFHOST_DIR"/*.ক)
+else
+    files=()
+    for dir in "$GOLDEN"/*/; do
+        [ -f "$dir"main.ক ] && files+=("$dir"main.ক)
+    done
+fi
+
 checked=0
 failed=0
-for dir in "$GOLDEN"/*/; do
-    src="$dir"main.ক
+for src in "${files[@]}"; do
     [ -f "$src" ] || continue
-    name="$(basename "$dir")"
+    name="$(basename "$(dirname "$src")")/$(basename "$src")"
+    [ "$mode" = "self" ] && name="$(basename "$src")"
     checked=$((checked + 1))
 
     out_ref="$(run_limited "$KOLOM" ast --stable "$src" 2>&1)"
