@@ -144,46 +144,18 @@
         ইউনারি_এক(op, inner) => শেষ_রো(এক্সপ্র_ডাম্প(রেকর্ড(শুরু_রো(out, "expr_unary", p.লাইন, p.কলাম), "operator", p.লাইন, p.কলাম, মিলাও op { নেগ_ইউ => "neg", নট_ইউ => "not" }), মান(inner)), "expr_unary"),
         পোস্টফিক্স_এক(inner, suffixes) => শেষ_রো(এক্সপ্র_ডাম্প_সাফিক্স(এক্সপ্র_ডাম্প(শুরু_রো(out, "expr_postfix", p.লাইন, p.কলাম), মান(inner)), suffixes), "expr_postfix"),
         বাইনারি_এক(op, left, right) => শেষ_রো(এক্সপ্র_ডাম্প(এক্সপ্র_ডাম্প(রেকর্ড(শুরু_রো(out, "expr_binary", p.লাইন, p.কলাম), "operator", p.লাইন, p.কলাম, অপ_নাম(op)), মান(left)), মান(right)), "expr_binary"),
-        অ্যাসাইন_এক(target, rhs) => শেষ_রো(এক্সপ্র_ডাম্প(এলভ্যালু_ডাম্প(শুরু_রো(out, "expr_assign", p.লাইন, p.কলাম), target), মান(rhs)), "expr_assign"),
+        অ্যাসাইন_এক(target, rhs) => শেষ_রো(এক্সপ্র_ডাম্প(এলভ্যালু_ডাম্প(শুরু_রো(out, "expr_assign", p.লাইন, p.কলাম), মান(target)), মান(rhs)), "expr_assign"),
         ফিল্ডঅ্যাসাইন_এক(base, field, rhs) => শেষ_রো(এক্সপ্র_ডাম্প(আইডি_ডাম্প(আইডি_ডাম্প(শুরু_রো(out, "expr_field_assign", p.লাইন, p.কলাম), base), field), মান(rhs)), "expr_field_assign"),
         নেস্টেড_এক(block) => শেষ_রো(ব্লক_ডাম্প(শুরু_রো(out, "expr_nested", p.লাইন, p.কলাম), block), "expr_nested"),
         ম্যাচ_এক(value) => ম্যাচ_ডাম্প(out, value)
     }
 }
 
+// রেফারেন্স `stable_ast.rs::lvalue` — `lvalue` বেস এক্সপ্রেশনটাকে যেভাবে
+// আছে সেভাবেই ঘোমটে (পোস্টফিক্স চেইনসহ)।
 ফাংশন এলভ্যালু_ডাম্প(লেখা out, এলভ্যালু value) -> লেখা {
     ধরি pos = value.বেস.পজ
-    ধরি r = শুরু_রো(out, "lvalue", pos.লাইন, pos.কলাম)
-    যদি (দৈর্ঘ্য(value.ইনডেক্স) == ০ এবং আছে_বি(value.ফিল্ড)) {
-        r = শুরু_রো(r, "expr_qualified", pos.লাইন, pos.কলাম)
-        r = আইডি_ডাম্প(r, value.বেস)
-        r = আইডি_ডাম্প(r, খুলুন_বি(value.ফিল্ড, value.বেস))
-        r = শেষ_রো(r, "expr_qualified")
-    } নাহলে যদি (দৈর্ঘ্য(value.ইনডেক্স) == ০) {
-        r = শুরু_রো(r, "expr_ident", pos.লাইন, pos.কলাম)
-        r = আইডি_ডাম্প(r, value.বেস)
-        r = শেষ_রো(r, "expr_ident")
-    } নাহলে {
-        r = শুরু_রো(r, "expr_postfix", pos.লাইন, pos.কলাম)
-        ধরি ident = শুরু_রো(r, "expr_ident", pos.লাইন, pos.কলাম)
-        ident = আইডি_ডাম্প(ident, value.বেস)
-        r = শেষ_রো(ident, "expr_ident")
-        ধরি i = ০
-        যতক্ষণ (i < দৈর্ঘ্য(value.ইনডেক্স)) {
-            ধরি index = value.ইনডেক্স[i]
-            ধরি index_pos = value.ইনডেক্স_পজ[i]
-            ধরি suffix = শুরু_রো(r, "suffix_index", index_pos.লাইন, index_pos.কলাম)
-            r = শেষ_রো(এক্সপ্র_ডাম্প(suffix, index), "suffix_index")
-            i = i + ১
-        }
-        যদি (আছে_বি(value.ফিল্ড)) {
-            ধরি field = খুলুন_বি(value.ফিল্ড, value.বেস)
-            ধরি suffix = শুরু_রো(r, "suffix_field", field.পজ.লাইন, field.পজ.কলাম)
-            r = শেষ_রো(আইডি_ডাম্প(suffix, field), "suffix_field")
-        }
-        r = শেষ_রো(r, "expr_postfix")
-    }
-    রিটার্ন শেষ_রো(r, "lvalue")
+    রিটার্ন শেষ_রো(এক্সপ্র_ডাম্প(শুরু_রো(out, "lvalue", pos.লাইন, pos.কলাম), value.বেস), "lvalue")
 }
 
 ফাংশন এক্সপ্র_ডাম্প_সাফিক্স(লেখা out, সাফিক্স[] values) -> লেখা {
@@ -202,7 +174,8 @@
 ফাংশন প্যাটার্ন_ডাম্প(লেখা out, প্যাটার্ন value) -> লেখা {
     রিটার্ন মিলাও value {
         ওয়াইল্ডকার্ড_প্যা(pos) => রেকর্ড(out, "pattern_wildcard", pos.লাইন, pos.কলাম, ""),
-        ভ্যারিয়েন্ট_প্যা(name, binds, pos) => শেষ_রো(আইডি_ডাম্প_তালিকা(আইডি_ডাম্প(শুরু_রো(out, "pattern_variant", pos.লাইন, pos.কলাম), name), binds), "pattern_variant")
+        ভ্যারিয়েন্ট_প্যা(name, binds, pos) => শেষ_রো(আইডি_ডাম্প_তালিকা(আইডি_ডাম্প(শুরু_রো(out, "pattern_variant", pos.লাইন, pos.কলাম), name), binds), "pattern_variant"),
+        লিটারেল_প্যা(lit, pos) => শেষ_রো(লিট_ডাম্প(শুরু_রো(out, "pattern_literal", pos.লাইন, pos.কলাম), lit), "pattern_literal")
     }
 }
 
@@ -236,8 +209,20 @@
         নেস্টেড_স্ট(b) => শেষ_রো(ব্লক_ডাম্প(শুরু_রো(out, "stmt_nested", ০, ০), b), "stmt_nested"),
         চেষ্টা_স্ট(v) => শেষ_রো(ব্লক_ডাম্প(আইডি_ডাম্প(ব্লক_ডাম্প(শুরু_রো(out, "stmt_try", v.এরর_ভ্যার.পজ.লাইন, v.এরর_ভ্যার.পজ.কলাম), v.বডি), v.এরর_ভ্যার), v.হ্যান্ডলার), "stmt_try"),
         উইজেট_স্ট(v) => উইজেট_ডাম্প(out, v),
-        ডিসপ্লে_স্ট(b) => শেষ_রো(ব্লক_ডাম্প(শুরু_রো(out, "stmt_display", ০, ০), b), "stmt_display")
+        ডিসপ্লে_স্ট(b) => শেষ_রো(ব্লক_ডাম্প(শুরু_রো(out, "stmt_display", ০, ০), b), "stmt_display"),
+        মিলাও_স্ট(v) => মিলাও_স্ট_ডাম্প(out, v)
     }
+}
+
+// রেফারেন্স `stable_ast.rs`-এর `Stmt::Match` — `stmt_match`: স্ক্রুটিনি, তারপর
+// প্রতি শাখায় প্যাটার্ন + বডি-ব্লক।
+ফাংশন মিলাও_স্ট_ডাম্প(লেখা out, ম্যাচ_স্টেট value) -> লেখা {
+    ধরি r = এক্সপ্র_ডাম্প(শুরু_রো(out, "stmt_match", value.পজ.লাইন, value.পজ.কলাম), মান(value.স্ক্রুটিনি))
+    প্রতি (arm : value.আর্মগুলো) {
+        r = প্যাটার্ন_ডাম্প(r, arm.প্যাটার্ন)
+        r = ব্লক_ডাম্প(r, arm.বডি)
+    }
+    রিটার্ন শেষ_রো(r, "stmt_match")
 }
 
 ফাংশন যদি_টাইপ_ডাম্প(লেখা out, বিকল্প<টাইপ_এক্সপ্র> value) -> লেখা {

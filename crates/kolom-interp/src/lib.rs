@@ -3606,6 +3606,21 @@ fn values_eq(l: &Value, r: &Value) -> bool {
         (Value::Null, Value::Null) => true,
         (Value::Arr(a), Value::Arr(b)) => Rc::ptr_eq(a, b),
         (Value::Shared(a), Value::Shared(b)) => Rc::ptr_eq(a, b),
+        // এনাম: same discriminant and pairwise-equal payload — sema allows
+        // `==`/`!=` on any same-typed operands, so two `লাল()`s must compare
+        // equal and `নীল(১)` must differ from `নীল(২)`.
+        (Value::Enum(a), Value::Enum(b)) => {
+            let (an, ap) = &*a.borrow();
+            let (bn, bp) = &*b.borrow();
+            an == bn
+                && ap.len() == bp.len()
+                && ap.iter().zip(bp.iter()).all(|(x, y)| values_eq(x, y))
+        }
+        (Value::Tuple(a), Value::Tuple(b)) => {
+            let av = a.borrow();
+            let bv = b.borrow();
+            av.len() == bv.len() && av.iter().zip(bv.iter()).all(|(x, y)| values_eq(x, y))
+        }
         _ => false,
     }
 }
