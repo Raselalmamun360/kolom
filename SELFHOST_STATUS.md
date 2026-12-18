@@ -103,9 +103,11 @@ first-class-function/closure patterns.
 
 Detailed, dependency-ordered checklist: [`docs/v2-selfhost-todo.md`](docs/v2-selfhost-todo.md).
 
-0. **Self-parse gate**: fix the `ফাঁকা` unit literal in the self-hosted parser, add the
-   compiler's own `.ক` sources to the lex/AST corpus, make self-hosted sema clean on its own
-   module graph, and remove the native-vs-interpreted driver divergence. This blocks Stage 1.
+0. **Self-parse gate**: `ফাঁকা` literal ✅, lex/AST corpus (`--self`) ✅, self-hosted sema
+   clean on its own module graph ✅ (interpreted driver, 2026-12-18 — see
+   `docs/v2-selfhost-todo.md` P0.3). Remaining: native-vs-interpreted driver divergence
+   (P0.4 — the `kolom build` exe crashes on `সিমা.ک` while the interpreter reports `OK`).
+   This blocks Stage 1.
 1. **Broaden self-hosted sema**: add stdlib signatures (map/string/array methods), then
    drive `*_err_*` fixtures to line/column parity. Fix the `29_map_type` /
    `30_struct_type` false positives first.

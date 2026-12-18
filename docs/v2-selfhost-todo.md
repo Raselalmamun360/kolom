@@ -75,11 +75,24 @@ looked complete. Add every `selfhost/compiler/*.ক` file to the lexer/AST diffe
 **Acceptance.** Every `selfhost/compiler/*.ক` file is byte-identical to Stage 0 at lex and AST
 level, including error files.
 
-### P0.3 Make self-hosted sema clean on the compiler's own module graph
+### P0.3 Make self-hosted sema clean on the compiler's own module graph — ✅ done (interpreted)
 
-After P0.1/P0.2, run the native sema driver on `main_সিমা.ক`, `সিমা.ক`, `টাইপ.ক`,
-`লেক্সার.ক`, and `পার্সার.ক`. Fix failures in dependency order until the driver reports `OK`
-on its own graph.
+**Status (2026-12-18):** the interpreted driver (`kolom চালাও main_সিমা.ক <file>`)
+reports `OK` with zero diagnostics on every `selfhost/compiler/*.ক` module, including
+`main_সিমা.ک` itself (merged graph: 13 imports, 186 functions). Work done:
+
+- Tuple types replaced by named structs (`ফিল্ড_তথ্য`, `ভ্যারিয়েন্ট_তথ্য`) — Kolom has no tuples.
+- Call resolution: struct/enum-ctor calls, builtin signatures (option API `কিছু_বি`/
+  `খালি_বি`/`আছে_বি`/`খুলুন_বি`, `লেখায়`, map/array builtins), and a full port of the
+  Rust `stdlib_lookup` table (`স্ট্যান্ডার্ড_সিগ_খোঁজো` + `st_*_সিগ` helpers).
+- Map indexing `m[k]`, string indexing `s[i]`, foreach-variable scoping, single-eval
+  loop conditions.
+- Match sema wired: `মিলাও_স্ট` arm + `প্যাটার্ন_বাঁধা` (variant/literal/wildcard binds,
+  `বিকল্প` payload → `অজানা`), and `ম্যাচ_এক` now checks every arm with unified result type.
+
+**Caveat:** the *native* exe built by `kolom build` still crashes/hangs when checking
+`সিমা.ک` while the interpreter completes — a Stage-0 codegen/runtime divergence, tracked
+under P0.4.
 
 Expected next failures (from the fixture-parity list): struct/enum constructor inference,
 `বিকল্প<T>` payloads, map indexing, builtin signatures. Treat each one as a real sema bug, not
