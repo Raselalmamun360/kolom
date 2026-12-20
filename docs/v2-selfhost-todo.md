@@ -151,6 +151,10 @@ referenced by the script but does not exist.
 - Write `docs/m5-sema-dump.md` with the exact record format.
 - Re-run `scripts/diff-sema-selfhost.sh` on 72 fixtures.
 
+Status (2026-12-20): implemented. The native and interpreted drivers print no
+`OK` summary by default; `--summary` is opt-in. `docs/m5-sema-dump.md` defines
+the tab-separated diagnostic contract.
+
 ### P1.2 Make the parity harness native and ratcheting
 
 - Build `main_সিমা.ক` with Stage 0, run the **native** driver on all 72 fixtures.
@@ -160,7 +164,18 @@ referenced by the script but does not exist.
 - Replace/extend `crates/kolom-cli/tests/selfhost_sema.rs` so `cargo test` runs this, not just
   three “no ERR” assertions through the interpreter.
 
+Status (2026-12-20): the Rust regression test now builds the native
+`main_সিমা.ক` driver, compares stdout for every golden fixture against
+`kolom sema --stable`, and ratchets the 14 currently known mismatches. A new
+mismatch or removal of a baseline mismatch fails the test.
+
 ### P1.3 Close the sema gaps by root cause
+
+Status (2026-12-20, partial): shared fixes landed for Bengali diagnostics,
+array inference and mixed elements, `সাজাও`, indirect calls, wildcard arm
+ordering, block expressions, generic payload fields, and enum/struct cycle
+detection. The ratchet currently retains only `11_err_type_assign`; assignment
+lvalue checking is the remaining P1.3 root-cause gap.
 
 | Root cause | Fixtures | Work |
 |---|---|---|

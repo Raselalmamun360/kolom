@@ -54,7 +54,7 @@ for dir in "$GOLDEN"/*/; do
 
     out_ref="$(run_limited "$KOLOM" sema --stable "$src" 2>&1)"
     out_native="$(run_limited "$NATIVE_DRIVER" "$src" 2>&1)"
-    out_self="$(printf '%s\n' "$out_native" | sed '/^OK[[:space:]]/d')"
+    out_self="$out_native"
     if [ "$out_ref" != "$out_self" ]; then
         mismatches=$((mismatches + 1))
         echo "=== $name — differs ==="

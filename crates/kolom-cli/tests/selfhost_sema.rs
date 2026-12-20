@@ -1,6 +1,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::collections::HashSet;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 fn repo_root() -> PathBuf {
@@ -40,6 +41,30 @@ fn fixture(name: &str) -> PathBuf {
         .join("main.ক")
 }
 
+fn build_native_sema_driver(repo: &Path) -> PathBuf {
+    let output = Command::new(kolom_exe())
+        .arg("build")
+        .arg(repo.join("selfhost").join("compiler").join("main_সিমা.ক"))
+        .current_dir(repo)
+        .output()
+        .expect("build native self-hosted sema driver");
+    assert!(
+        output.status.success(),
+        "native sema driver build failed:\nstdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let path = String::from_utf8_lossy(&output.stdout)
+        .lines()
+        .last()
+        .unwrap_or_default()
+        .trim()
+        .to_string();
+    let path = PathBuf::from(path);
+    assert!(path.is_file(), "native sema driver missing: {}", path.display());
+    path
+}
+
 struct TestDir(PathBuf);
 
 impl TestDir {
@@ -67,6 +92,60 @@ impl Drop for TestDir {
     fn drop(&mut self) {
         fs::remove_dir_all(&self.0).expect("remove isolated M5 fixture directory");
     }
+}
+
+#[test]
+fn native_selfhost_sema_matches_ratcheted_fixture_baseline() {
+    let repo = repo_root();
+    let native = build_native_sema_driver(&repo);
+    let golden = repo.join("crates").join("kolom-cli").join("tests").join("golden");
+
+    let baseline: HashSet<String> = [
+        "11_err_type_assign",
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect();
+
+    let mut mismatches = HashSet::new();
+    let mut checked = 0;
+    for dir in fs::read_dir(&golden).expect("read golden fixtures") {
+        let dir = dir.expect("read golden fixture entry").path();
+        let src = dir.join("main.ক");
+        if !src.is_file() {
+            continue;
+        }
+        checked += 1;
+        let reference = Command::new(kolom_exe())
+            .arg("sema")
+            .arg("--stable")
+            .arg(&src)
+            .current_dir(&repo)
+            .output()
+            .expect("run Rust sema oracle");
+        let native_output = Command::new(&native)
+            .arg(&src)
+            .current_dir(&repo)
+            .output()
+            .expect("run native self-hosted sema driver");
+
+        let norm = |bytes: &[u8]| String::from_utf8_lossy(bytes).replace("\r\n", "\n").trim_end().to_string();
+        if norm(&reference.stdout) != norm(&native_output.stdout) {
+            mismatches.insert(
+                dir.file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned(),
+            );
+        }
+    }
+
+    assert_eq!(
+        mismatches, baseline,
+        "native sema parity changed; update the baseline only for an intentional root-cause fix. checked={checked}"
+    );
+
+    let _ = fs::remove_file(&native);
 }
 
 #[test]
