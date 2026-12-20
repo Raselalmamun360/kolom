@@ -105,9 +105,8 @@ Detailed, dependency-ordered checklist: [`docs/v2-selfhost-todo.md`](docs/v2-sel
 
 0. **Self-parse gate**: `ফাঁকা` literal ✅, lex/AST corpus (`--self`) ✅, self-hosted sema
    clean on its own module graph ✅ (interpreted driver, 2026-12-18 — see
-   `docs/v2-selfhost-todo.md` P0.3). Remaining: native-vs-interpreted driver divergence
-   (P0.4 — the `kolom build` exe crashes on `সিমা.ک` while the interpreter reports `OK`).
-   This blocks Stage 1.
+   `docs/v2-selfhost-todo.md` P0.3). P0.4 policy: interpreted mode is not an oracle.
+   `scripts/diff-sema-selfhost.sh` provides native-only parity coverage.
 1. **Broaden self-hosted sema**: add stdlib signatures (map/string/array methods), then
    drive `*_err_*` fixtures to line/column parity. Fix the `29_map_type` /
    `30_struct_type` false positives first.

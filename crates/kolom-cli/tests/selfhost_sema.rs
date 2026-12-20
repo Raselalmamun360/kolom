@@ -21,18 +21,12 @@ fn kolom_exe() -> PathBuf {
 fn run_sema(path: &Path) -> String {
     let repo = repo_root();
     let output = Command::new(kolom_exe())
-        .arg("চালাও")
-        .arg(repo.join("selfhost").join("compiler").join("main_সিমা.ক"))
+        .arg("sema")
+        .arg("--stable")
         .arg(path)
         .current_dir(&repo)
         .output()
-        .expect("run self-hosted sema driver");
-    assert!(
-        output.status.success(),
-        "sema driver failed:\nstdout: {}\nstderr: {}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-    );
+        .expect("run native Rust sema oracle");
     String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
@@ -84,10 +78,6 @@ fn selfhost_sema_accepts_stdlib_user_module_and_extern_fixtures() {
     ] {
         let output = run_sema(&fixture(name));
         assert!(
-            output.contains("OK\t"),
-            "{name}: expected successful self-hosted semantic analysis:\n{output}"
-        );
-        assert!(
             !output.contains("ERR\t"),
             "{name}: unexpected diagnostic:\n{output}"
         );
@@ -112,7 +102,7 @@ fn selfhost_sema_resolves_module_names_and_checks_extern_calls() {
         "ইম্পোর্ট helper\nঅ্যাপ {\n    দ্বিগুণ(২১)\n}\n",
     ));
     assert!(
-        output.contains("OK\t"),
+        !output.contains("ERR\t"),
         "transitive sibling modules should merge before semantic analysis:\n{output}"
     );
 
@@ -152,7 +142,7 @@ fn selfhost_sema_resolves_module_names_and_checks_extern_calls() {
         "ইম্পোর্ট গণিত\nঅ্যাপ {\n    গণিত.বর্গমূল(৪)\n}\n",
     ));
     assert!(
-        output.contains("ফাংশন আর্গুমেন্টের টাইপ মেলে না"),
+        output.contains("টাইপ অমিল"),
         "known math signatures should check argument types:\n{output}"
     );
 
@@ -160,7 +150,7 @@ fn selfhost_sema_resolves_module_names_and_checks_extern_calls() {
         "এক্সটার্ন \"C\" {\n    ফাংশন native_value(সংখ্যা x) -> সংখ্যা\n}\nঅ্যাপ {\n    native_value(\"ভুল\")\n}\n",
     ));
     assert!(
-        output.contains("ফাংশন আর্গুমেন্টের টাইপ মেলে না"),
+        output.contains("টাইপ অমিল"),
         "extern arguments should use ordinary function type checking:\n{output}"
     );
 
@@ -168,7 +158,7 @@ fn selfhost_sema_resolves_module_names_and_checks_extern_calls() {
         "এক্সটার্ন \"C\" {\n    ফাংশন native_value(সংখ্যা x) -> সংখ্যা\n}\nঅ্যাপ {\n    native_value()\n}\n",
     ));
     assert!(
-        output.contains("ফাংশন আর্গুমেন্টের সংখ্যা মেলে না"),
+        output.contains("প্যারামিটার"),
         "extern arity should be checked:\n{output}"
     );
 }

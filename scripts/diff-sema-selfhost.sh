@@ -1,10 +1,9 @@
 ﻿#!/usr/bin/env bash
-# M5 — self-hosted semantic analyzer vs `kolom sema --stable`.
+# M5 — native self-hosted semantic analyzer vs `kolom sema --stable`.
 #
-# Same shape as diff-ast-selfhost.sh: both sides invoke the same real kolom.exe;
-# the difference is which one checks the fixture — the built-in `sema --stable`
-# subcommand (Rust `kolom-sema`), or the interpreter executing the self-hosted
-# analyzer's own source on it.
+# P0.4 policy: interpreted mode is explicitly excluded from semantic parity.
+# The Rust implementation remains the oracle, and only a native build of the
+# self-hosted `main_সিমা.ক` driver is compared against it.
 #
 # Output contract (docs/m5-sema-dump.md): `ERR<TAB>sema<TAB>line<TAB>col<TAB>message`,
 # preceded by `ERR<TAB>lex|parse|...` records when an earlier phase fails.
@@ -35,6 +34,15 @@ run_limited() {
     fi
 }
 
+build_output="$(run_limited "$KOLOM" build "$SELFHOST_MAIN" 2>&1)"
+build_status=$?
+NATIVE_DRIVER="$(printf '%s\n' "$build_output" | tail -n 1)"
+if [ "$build_status" -ne 0 ] || [ ! -x "$NATIVE_DRIVER" ]; then
+    echo "native sema driver build failed:" >&2
+    printf '%s\n' "$build_output" >&2
+    exit 2
+fi
+
 checked=0
 mismatches=0
 
@@ -45,7 +53,8 @@ for dir in "$GOLDEN"/*/; do
     checked=$((checked + 1))
 
     out_ref="$(run_limited "$KOLOM" sema --stable "$src" 2>&1)"
-    out_self="$(run_limited "$KOLOM" চালাও "$SELFHOST_MAIN" "$src" 2>&1)"
+    out_native="$(run_limited "$NATIVE_DRIVER" "$src" 2>&1)"
+    out_self="$(printf '%s\n' "$out_native" | sed '/^OK[[:space:]]/d')"
     if [ "$out_ref" != "$out_self" ]; then
         mismatches=$((mismatches + 1))
         echo "=== $name — differs ==="

@@ -117,15 +117,21 @@ expansion/merge path (`resolve_user_modules` + `ইউজার_মডিউল_
 byte-identical, or make the parity harness use **only** the native driver and document that
 interpreted mode is not an oracle.
 
-**Acceptance.** A regression test asserts native == interpreted on a fixture-heavy sample
-(including `50_json_dom`), or the interpreted path is explicitly excluded from parity.
+**Policy (2026-12-20).** The interpreted `চালাও` path is explicitly excluded from semantic
+parity. It remains useful for source debugging, but it is not an oracle. Parity is now native
+only: build `main_সিমা.ক`, run the produced executable, and compare exact diagnostics with
+`kolom sema --stable`. This avoids treating interpreter/import-expansion drift as a sema
+contract.
+
+**Acceptance.** `scripts/diff-sema-selfhost.sh` builds and runs only the native driver, strips
+the native `OK` summary, and compares exact stderr/stdout records to the Rust oracle.
 
 ### P0 gate
 
 - [ ] `ফাঁকা` unit literal fixed
 - [ ] selfhost source added to lex/AST corpus, 0 mismatches
 - [ ] selfhost source passes self-hosted sema
-- [ ] native vs interpreted driver output identical (or interpreted excluded by policy)
+- [x] interpreted driver explicitly excluded from parity; native-only harness in place
 - [ ] `cargo test --workspace` green
 
 Do not start P1 until this gate is green.
