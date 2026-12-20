@@ -13,6 +13,12 @@
 ইম্পোর্ট টাইপ
 ইম্পোর্ট সিমা
 
+তথ্য কিউ_আইটেম {
+    মডুল_নাম: লেখা,
+    বেস_ডিরেক্টরি: লেখা,
+    নেমস্পেস: লেখা
+}
+
 ফাংশন প্রোগ্রামে_ইম্পোর্ট_আছে(প্রোগ্রাম prog, লেখা নাম) -> বুলিয়ান {
     প্রতি (imp : prog.ইম্পোর্টগুলো) {
         যদি (imp.নাম == নাম) {
@@ -46,46 +52,111 @@
 }
 
 ফাংশন ইউজার_মডিউল_রিজলভ(প্রোগ্রাম prog, লেখা directory) -> বুলিয়ান {
+    ধরি pkg_root = "কলম_প্যাকেজ"
     ধরি loaded: লেখা[] = []
+    ধরি কিউ: কিউ_আইটেম[] = []
+    
     ধরি i = ০
     যতক্ষণ (i < দৈর্ঘ্য(prog.ইম্পোর্টগুলো)) {
-        ধরি module_name = prog.ইম্পোর্টগুলো[i].নাম
+        ধরি imp = prog.ইম্পোর্টগুলো[i]
         i = i + ১
-        যদি (না স্ট্যান্ডার্ড_মডিউল_কি(module_name)) {
-            ধরি already_loaded = মিথ্যা
-            প্রতি (loaded_name : loaded) {
-                যদি (loaded_name == module_name) {
-                    already_loaded = সত্য
+        যদি (না স্ট্যান্ডার্ড_মডিউল_কি(imp.নাম)) {
+            যোগ_করো(কিউ, কিউ_আইটেম(imp.নাম, directory, ""))
+        }
+    }
+    
+    ধরি qi = ০
+    যতক্ষণ (qi < দৈর্ঘ্য(কিউ)) {
+        ধরি item = কিউ[qi]
+        qi = qi + ১
+        
+        // Name-based dedup
+        ধরি already = মিথ্যা
+        প্রতি (ln : loaded) {
+            যদি (ln == item.মডুল_নাম) {
+                already = সত্য
+            }
+        }
+        
+        যদি (না already) {
+            যোগ_করো(loaded, item.মডুল_নাম)
+            
+            // Determine path: package first, then sibling
+            ধরি pkg_dir = পাথ.জোড়ো(পাথ.জোড়ো(item.বেস_ডিরেক্টরি, pkg_root), item.মডুল_নাম)
+            ধরি pkg_file = পাথ.জোড়ো(pkg_dir, item.মডুল_নাম + ".ক")
+            ধরি sibling_file = পাথ.জোড়ো(item.বেস_ডিরেক্টরি, item.মডুল_নাম + ".ক")
+            
+            ধরি module_path: লেখা = ""
+            ধরি effects_: লেখা = ""
+            ধরি child_base: লেখা = ""
+            
+            যদি (ফাইলসিস্টেম.ফাইল_আছে(pkg_file)) {
+                module_path = pkg_file
+                effects_ = item.মডুল_নাম
+                child_base = pkg_dir
+            } নাহলে {
+                module_path = sibling_file
+                effects_ = item.নেমস্পেস
+                child_base = item.বেস_ডিরেক্টরি
+            }
+            
+            যদি (না ফাইলসিস্টেম.ফাইল_আছে(module_path)) {
+                লেখো("ERR\tmodule\t0\t0\tমডিউল '" + item.মডুল_নাম + "' পাওয়া যায়নি — '" + module_path + "' খোঁজা হয়েছে")
+                রিটার্ন মিথ্যা
+            }
+            ধরি source = ফাইল.পড়ো(module_path)
+            ধরি lexed = লেক্স(source)
+            প্রতি (d : lexed.ত্রুটিগুলো) {
+                লেখো("ERR\tmodule-lex\t" + লেখায়(d.লাইন) + "\t" + লেখায়(d.কলাম) + "\t" + d.বার্তা)
+            }
+            যদি (দৈর্ঘ্য(lexed.ত্রুটিগুলো) > ০) {
+                রিটার্ন মিথ্যা
+            }
+            ধরি parser = পার্সার_বানাও(lexed.টোকেনগুলো)
+            ধরি module = পার্স_প্রোগ্রাম(parser)
+            প্রতি (d : parser.ত্রুটিগুলো) {
+                লেখো("ERR\tmodule-parse\t" + লেখায়(d.লাইন) + "\t" + লেখায়(d.কলাম) + "\t" + d.বার্তা)
+            }
+            যদি (দৈর্ঘ্য(parser.ত্রুটিগুলো) > ০) {
+                রিটার্ন মিথ্যা
+            }
+            যদি (আছে_বি(module.অ্যাপ_ঘোষণা)) {
+                লেখো("ERR\tmodule\t0\t0\tইম্পোর্ট করা মডিউলে 'অ্যাপ' ঘোষণা করা যাবে না")
+                রিটার্ন মিথ্যা
+            }
+            
+            // Propagate stdlib imports; queue non-stdlib imports for BFS
+            প্রতি (imp : module.ইম্পোর্টগুলো) {
+                যদি (স্ট্যান্ডার্ড_মডিউল_কি(imp.নাম)) {
+                    যদি (না প্রোগ্রামে_ইম্পোর্ট_আছে(prog, imp.নাম)) {
+                        যোগ_করো(prog.ইম্পোর্টগুলো, imp)
+                    }
+                } নাহলে {
+                    যোগ_করো(কিউ, কিউ_আইটেম(imp.নাম, child_base, effects_))
                 }
             }
-            যদি (না already_loaded) {
-                যোগ_করো(loaded, module_name)
-                ধরি module_path = পাথ.জোড়ো(directory, module_name + ".ক")
-                যদি (না ফাইলসিস্টেম.ফাইল_আছে(module_path)) {
-                    লেখো("ERR\tmodule\t0\t0\tমডিউল ফাইল পাওয়া যায়নি '" + module_path + "'")
-                    রিটার্ন মিথ্যা
+            
+            // Merge structs/enums/functions/externs/consts
+            প্রতি (decl : module.স্ট্রাক্টগুলো) {
+                যোগ_করো(prog.স্ট্রাক্টগুলো, decl)
+            }
+            প্রতি (decl : module.এনামগুলো) {
+                যোগ_করো(prog.এনামগুলো, decl)
+            }
+            প্রতি (decl : module.ফাংশনগুলো) {
+                যদি (effects_ != "") {
+                    ধরি f_name = effects_ + "::" + decl.নাম.নাম
+                    ধরি mNamed = আইডি(f_name, decl.নাম.পজ)
+                    যোগ_করো(prog.ফাংশনগুলো, ফাংশন_ডিক্ল(mNamed, decl.টাইপপ্যারাম, decl.প্যারামগুলো, decl.রিটার্নটাইপ, decl.বডি))
+                } নাহলে {
+                    যোগ_করো(prog.ফাংশনগুলো, decl)
                 }
-                ধরি source = ফাইল.পড়ো(module_path)
-                ধরি lexed = লেক্স(source)
-                প্রতি (d : lexed.ত্রুটিগুলো) {
-                    লেখো("ERR\tmodule-lex\t" + লেখায়(d.লাইন) + "\t" + লেখায়(d.কলাম) + "\t" + d.বার্তা)
-                }
-                যদি (দৈর্ঘ্য(lexed.ত্রুটিগুলো) > ০) {
-                    রিটার্ন মিথ্যা
-                }
-                ধরি parser = পার্সার_বানাও(lexed.টোকেনগুলো)
-                ধরি module = পার্স_প্রোগ্রাম(parser)
-                প্রতি (d : parser.ত্রুটিগুলো) {
-                    লেখো("ERR\tmodule-parse\t" + লেখায়(d.লাইন) + "\t" + লেখায়(d.কলাম) + "\t" + d.বার্তা)
-                }
-                যদি (দৈর্ঘ্য(parser.ত্রুটিগুলো) > ০) {
-                    রিটার্ন মিথ্যা
-                }
-                যদি (আছে_বি(module.অ্যাপ_ঘোষণা)) {
-                    লেখো("ERR\tmodule\t0\t0\tইম্পোর্ট করা মডিউলে 'অ্যাপ' ঘোষণা করা যাবে না")
-                    রিটার্ন মিথ্যা
-                }
-                মডিউল_মার্জ(prog, module)
+            }
+            প্রতি (decl : module.এক্সটার্নগুলো) {
+                যোগ_করো(prog.এক্সটার্নগুলো, decl)
+            }
+            প্রতি (decl : module.ধ্রুবকগুলো) {
+                যোগ_করো(prog.ধ্রুবকগুলো, decl)
             }
         }
     }

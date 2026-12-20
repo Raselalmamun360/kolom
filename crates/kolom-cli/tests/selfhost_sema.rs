@@ -100,9 +100,7 @@ fn native_selfhost_sema_matches_ratcheted_fixture_baseline() {
     let native = build_native_sema_driver(&repo);
     let golden = repo.join("crates").join("kolom-cli").join("tests").join("golden");
 
-    let baseline: HashSet<String> = [
-        "11_err_type_assign",
-    ]
+    let baseline: HashSet<String> = []
     .into_iter()
     .map(str::to_string)
     .collect();
