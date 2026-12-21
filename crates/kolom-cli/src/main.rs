@@ -179,14 +179,14 @@ fn cmd_run(path: Option<&String>, extra_args: &[String]) -> ExitCode {
                 ("kl_codegen_compile", [kolom_interp::Value::Txt(source)]) => {
                     compile_m6_source(source).map(|path| Some(kolom_interp::Value::Txt(path)))
                 }
-                ("kl_codegen_compile_ast", [ast]) => {
-                    compile_m6_ast(ast).map(|path| Some(kolom_interp::Value::Txt(path)))
+                ("kl_codegen_compile_ast", [kolom_interp::Value::Txt(m4_text)]) => {
+                    compile_m6_ast(m4_text).map(|path| Some(kolom_interp::Value::Txt(path)))
                 }
                 ("kl_codegen_compile", _) => {
                     Err("kl_codegen_compile expects one string".to_string())
                 }
                 ("kl_codegen_compile_ast", _) => Err(
-                    "kl_codegen_compile_ast expects one parsed Program value".to_string(),
+                    "kl_codegen_compile_ast expects one M4 AST text string".to_string(),
                 ),
                 _ => Ok(None),
             }
@@ -357,195 +357,9 @@ fn compile_m6_source(source: &str) -> Result<String, String> {
     compile_m6_program(&prog)
 }
 
-fn compile_m6_ast(ast: &kolom_interp::Value) -> Result<String, String> {
-    let prog = decode_m6_ast(ast)?;
+fn compile_m6_ast(m4_text: &str) -> Result<String, String> {
+    let prog = stable_ast::read(m4_text)?;
     compile_m6_program(&prog)
-}
-
-fn decode_m6_ast(ast: &kolom_interp::Value) -> Result<kolom_syntax::ast::Program, String> {
-    use kolom_syntax::ast::{
-        AppDecl, Block, Expr, ExprKind, Ident, Lit, Pos, Program, Stmt, Suffix,
-    };
-    let app_option = m6_ast_field(ast, "অ্যাপ_ঘোষণা")?;
-    for field in [
-        "ইম্পোর্টগুলো",
-        "স্ট্রাক্টগুলো",
-        "এনামগুলো",
-        "ফাংশনগুলো",
-        "এক্সটার্নগুলো",
-        "ধ্রুবকগুলো",
-    ] {
-        if !m6_ast_array(&m6_ast_field(ast, field)?)?.is_empty() {
-            return Err(format!("M6 AST bridge does not support top-level '{}'", field));
-        }
-    }
-    let app_values = m6_ast_variant(&app_option, "কিছু_বি", 1)?;
-    let app = &app_values[0];
-    m6_ast_variant(&m6_ast_field(app, "নাম")?, "খালি_বি", 0)?;
-    let body = m6_ast_field(app, "বডি")?;
-    let statements = m6_ast_array(&m6_ast_field(&body, "স্টেটগুলো")?)?;
-    if statements.len() != 1 {
-        return Err("M6 AST bridge supports one app expression statement".to_string());
-    }
-
-    let statement_values = m6_ast_variant(&statements[0], "এক্সপ্র_স্ট", 1)?;
-    let expr = &statement_values[0];
-    let expr_kind = m6_ast_field(expr, "ধরন")?;
-    let postfix_values = m6_ast_variant(&expr_kind, "পোস্টফিক্স_এক", 2)?;
-    let callee = &postfix_values[0];
-    let callee_kind = m6_ast_field(callee, "ধরন")?;
-    let ident_values = m6_ast_variant(&callee_kind, "আইডি_এক", 1)?;
-    let ident_name = m6_ast_text(&m6_ast_field(&ident_values[0], "নাম")?)?;
-    if ident_name != "লেখো" {
-        return Err(format!(
-            "M6 AST bridge supports লেখো calls, not '{}'",
-            ident_name
-        ));
-    }
-
-    let suffixes = m6_ast_array(&postfix_values[1])?;
-    if suffixes.len() != 1 {
-        return Err("M6 AST bridge supports one call suffix".to_string());
-    }
-    let call_values = m6_ast_variant(&suffixes[0], "কল_সাফ", 2)?;
-    let args = m6_ast_array(&call_values[0])?;
-    if args.len() != 1 {
-        return Err("M6 AST bridge supports one লেখো argument".to_string());
-    }
-    let arg_kind = m6_ast_field(&args[0], "ধরন")?;
-    let literal_values = m6_ast_variant(&arg_kind, "লিট_এক", 1)?;
-    let string_values = m6_ast_variant(&literal_values[0], "স্ট্র_লি", 1)?;
-    let text = m6_ast_text(&string_values[0])?;
-
-    let pos = Pos { line: 1, col: 1 };
-    let callee = Expr {
-        kind: ExprKind::Ident(Ident {
-            name: "লেখো".to_string(),
-            pos,
-        }),
-        pos,
-    };
-    let text_arg = Expr {
-        kind: ExprKind::Lit(Lit::Str(text.to_string())),
-        pos,
-    };
-    let call = Expr {
-        kind: ExprKind::Postfix(
-            Box::new(callee),
-            vec![Suffix::Call(vec![], vec![text_arg], pos)],
-        ),
-        pos,
-    };
-    Ok(Program {
-        imports: vec![],
-        structs: vec![],
-        enums: vec![],
-        funcs: vec![],
-        externs: vec![],
-        consts: vec![],
-        app: Some(AppDecl {
-            name: None,
-            body: Block {
-                stmts: vec![Stmt::Expr(call)],
-            },
-        }),
-    })
-}
-
-fn m6_ast_owned(value: &kolom_interp::Value) -> Result<kolom_interp::Value, String> {
-    let mut owned = value.clone();
-    for _ in 0..64 {
-        match owned {
-            kolom_interp::Value::Shared(shared) => owned = shared.borrow().clone(),
-            other => return Ok(other),
-        }
-    }
-    Err("M6 AST contains too many shared wrappers".to_string())
-}
-
-fn m6_ast_field(value: &kolom_interp::Value, field: &str) -> Result<kolom_interp::Value, String> {
-    match m6_ast_owned(value)? {
-        kolom_interp::Value::Map(fields) => fields
-            .borrow()
-            .get(field)
-            .cloned()
-            .ok_or_else(|| format!("M6 AST value is missing field '{}'", field)),
-        other => Err(format!(
-            "M6 AST expected a record for field '{}', got {}",
-            field,
-            m6_ast_value_kind(&other)
-        )),
-    }
-}
-
-fn m6_ast_variant(
-    value: &kolom_interp::Value,
-    expected: &str,
-    expected_arity: usize,
-) -> Result<Vec<kolom_interp::Value>, String> {
-    match m6_ast_owned(value)? {
-        kolom_interp::Value::Enum(enumeration) => {
-            let (variant, payload) = enumeration.borrow().clone();
-            if variant != expected {
-                return Err(format!(
-                    "M6 AST expected variant '{}', got '{}'",
-                    expected, variant
-                ));
-            }
-            if payload.len() != expected_arity {
-                return Err(format!(
-                    "M6 AST variant '{}' expected {} payload values, got {}",
-                    expected,
-                    expected_arity,
-                    payload.len()
-                ));
-            }
-            Ok(payload)
-        }
-        other => Err(format!(
-            "M6 AST expected enum variant '{}', got {}",
-            expected,
-            m6_ast_value_kind(&other)
-        )),
-    }
-}
-
-fn m6_ast_array(value: &kolom_interp::Value) -> Result<Vec<kolom_interp::Value>, String> {
-    match m6_ast_owned(value)? {
-        kolom_interp::Value::Arr(items) => Ok(items.borrow().clone()),
-        other => Err(format!(
-            "M6 AST expected an array, got {}",
-            m6_ast_value_kind(&other)
-        )),
-    }
-}
-
-fn m6_ast_text(value: &kolom_interp::Value) -> Result<String, String> {
-    match m6_ast_owned(value)? {
-        kolom_interp::Value::Txt(text) => Ok(text),
-        other => Err(format!(
-            "M6 AST expected text, got {}",
-            m6_ast_value_kind(&other)
-        )),
-    }
-}
-
-fn m6_ast_value_kind(value: &kolom_interp::Value) -> &'static str {
-    match value {
-        kolom_interp::Value::Num(_) => "number",
-        kolom_interp::Value::Dec(_) => "decimal",
-        kolom_interp::Value::Txt(_) => "text",
-        kolom_interp::Value::Bool(_) => "boolean",
-        kolom_interp::Value::Ch(_) => "character",
-        kolom_interp::Value::Null => "null",
-        kolom_interp::Value::Arr(_) => "array",
-        kolom_interp::Value::Shared(_) => "shared value",
-        kolom_interp::Value::Map(_) => "record",
-        kolom_interp::Value::Tuple(_) => "tuple",
-        kolom_interp::Value::Enum(_) => "enum",
-        kolom_interp::Value::Func(_) => "function",
-        kolom_interp::Value::BuiltinMethod(_, _) => "built-in method",
-    }
 }
 
 fn compile_m6_program(prog: &kolom_syntax::ast::Program) -> Result<String, String> {
@@ -942,11 +756,8 @@ mod m6_ast_bridge_tests {
     use super::*;
 
     #[test]
-    fn invalid_program_value_returns_a_clear_error() {
-        let error = decode_m6_ast(&kolom_interp::Value::Null).unwrap_err();
-        assert_eq!(
-            error,
-            "M6 AST expected a record for field 'অ্যাপ_ঘোষণা', got null"
-        );
+    fn invalid_m4_text_returns_a_clear_error() {
+        let error = stable_ast::read("not valid m4\n").unwrap_err();
+        assert!(error.contains("malformed line"));
     }
 }
